@@ -47,8 +47,47 @@ export async function GET() {
   const { data, error } = await supabase.from("course_offerings").select(baseSelect).in("id", ids);
   if (error) return NextResponse.json({ error: "Could not load course offerings." }, { status: 500 });
 
+  const rows = data ?? [];
+  const offeringIds = rows.map((o) => (o as { id: string }).id);
+  const counts = new Map<string, number>();
+  if (offeringIds.length > 0) {
+    const { data: enrolments } = await supabase
+      .from("enrollments")
+      .select("offering_id")
+      .in("offering_id", offeringIds);
+    for (const row of enrolments ?? []) {
+      const id = (row as { offering_id: string }).offering_id;
+      counts.set(id, (counts.get(id) ?? 0) + 1);
+    }
+  }
+
   return NextResponse.json(
-    { offerings: data ?? [] },
+    {
+      offerings: rows.map((o) => {
+        const row = o as unknown as {
+          id: string;
+          semester: string;
+          section_label: string;
+          section_kind: string;
+          courses: { code: string; title: string; school_code: string } | null;
+          assessments: Array<{ id: string; status: string }> | null;
+        };
+        const assessments = row.assessments ?? [];
+        return {
+          id: row.id,
+          semester: row.semester,
+          sectionLabel: row.section_label,
+          sectionKind: row.section_kind,
+          courseCode: row.courses?.code ?? "—",
+          title: row.courses?.title ?? "—",
+          schoolCode: row.courses?.school_code ?? "",
+          enrolledCount: counts.get(row.id) ?? 0,
+          publishedCount: assessments.filter((a) => a.status === "published").length,
+          draftCount: assessments.filter((a) => a.status === "draft").length,
+          assessments,
+        };
+      }),
+    },
     { headers: { "Cache-Control": "no-store, private" } }
   );
 }

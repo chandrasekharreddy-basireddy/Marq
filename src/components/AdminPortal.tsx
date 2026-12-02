@@ -9,33 +9,76 @@ interface AdminPortalProps {
   demoMode: boolean;
 }
 
-const INITIAL_SEMESTERS = [
-  { name: "Fall 2026", isLocked: false },
-  { name: "Spring 2026", isLocked: true },
-];
+interface AtRiskRow {
+  studentId?: string;
+  prn: string | null;
+  name: string;
+  school: string | null;
+  absents: number;
+  avgPct: number | null;
+}
 
-const DEMO_AT_RISK = [
-  { prn: "2025SCDS0043", name: "Diya Krishnan", school: "SCDS", absents: 2, avgPct: 41.5, flag: "2 ABSENT flags + <45% avg" },
-  { prn: "2025SAS0019", name: "Kabir Narayanan", school: "SAS", absents: 3, avgPct: 38.0, flag: "3 ABSENT flags (ETA + Core)" },
+interface AuditRow {
+  id: string;
+  event_type: string;
+  target_ref: string | null;
+  ip_address: string | null;
+  created_at: string;
+}
+
+interface Stats {
+  totalUsers: number;
+  totalStudents: number;
+  publishedAssessments: number;
+  brevoSentToday: number;
+}
+
+const DEMO_AT_RISK: AtRiskRow[] = [
+  { prn: "2025SCDS0043", name: "Diya Krishnan", school: "SCDS", absents: 2, avgPct: 41.5 },
+  { prn: "2025SAS0019", name: "Kabir Narayanan", school: "SAS", absents: 3, avgPct: 38.0 },
 ];
 
 export function AdminPortal({ demoMode }: AdminPortalProps) {
-  const [staff, setStaff] = useState(DEMO_STAFF_ALLOWLIST);
-  const [semesters, setSemesters] = useState(INITIAL_SEMESTERS);
+  const [staff, setStaff] = useState(demoMode ? DEMO_STAFF_ALLOWLIST : []);
+  const [semesters, setSemesters] = useState<Array<{ name: string; isLocked: boolean }>>([]);
+  const [auditLogs, setAuditLogs] = useState<AuditRow[]>(
+    demoMode
+      ? DEMO_AUDIT_LOGS.map((l) => ({
+          id: l.id,
+          event_type: l.eventType,
+          target_ref: l.target,
+          ip_address: null,
+          created_at: l.createdAt,
+        }))
+      : []
+  );
+  const [atRisk, setAtRisk] = useState<AtRiskRow[]>(demoMode ? DEMO_AT_RISK : []);
+  const [overviewError, setOverviewError] = useState<string | null>(null);
   const [newEmail, setNewEmail] = useState("");
   const [newRole, setNewRole] = useState<"ta" | "faculty" | "admin">("faculty");
   const [newDept, setNewDept] = useState("");
   const [msg, setMsg] = useState<string | null>(null);
   const [rosterMsg, setRosterMsg] = useState<string | null>(null);
-  const [liveStats, setLiveStats] = useState({ totalUsers: 412, totalStudents: 386, brevoSentToday: 14 });
+  const [liveStats, setLiveStats] = useState<Stats | null>(demoMode ? { totalUsers: 412, totalStudents: 386, publishedAssessments: 28, brevoSentToday: 14 } : null);
 
   useEffect(() => {
     if (demoMode) return;
     fetch("/api/admin/overview", { cache: "no-store" })
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => {
-        if (!d) return;
-        if (d.stats) setLiveStats(d.stats);
+        if (!d) {
+          setOverviewError("Could not load the administration overview.");
+          return;
+        }
+        if (d.stats) setLiveStats(d.stats as Stats);
+        if (Array.isArray(d.atRisk)) setAtRisk(d.atRisk as AtRiskRow[]);
+        if (Array.isArray(d.auditLogs)) setAuditLogs(d.auditLogs as AuditRow[]);
+        if (Array.isArray(d.semesters)) {
+          setSemesters((d.semesters as Array<{ name: string; is_locked: boolean }>).map((x) => ({
+            name: x.name,
+            isLocked: Boolean(x.is_locked),
+          })));
+        }
         if (Array.isArray(d.staffAllowlist)) {
           setStaff(d.staffAllowlist.map((x: Record<string, string | null>) => ({
             email: x.email || "",
@@ -97,18 +140,24 @@ export function AdminPortal({ demoMode }: AdminPortalProps) {
 
   return (
     <div className="space-y-6">
+      {overviewError && (
+        <div className="rounded-lg border border-crimson/30 bg-crimson/5 px-4 py-3 text-xs text-crimson">
+          {overviewError}
+        </div>
+      )}
+
       <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
         <div className="editorial-card p-4">
           <p className="text-[11px] uppercase tracking-wider text-ink-muted">Verified Users</p>
-          <p className="mt-1 font-serif text-3xl font-semibold tabular-nums">{liveStats.totalUsers}</p>
+          <p className="mt-1 font-serif text-3xl font-semibold tabular-nums">{liveStats ? liveStats.totalUsers : "—"}</p>
         </div>
         <div className="editorial-card p-4">
           <p className="text-[11px] uppercase tracking-wider text-ink-muted">Students (8 Schools)</p>
-          <p className="mt-1 font-serif text-3xl font-semibold tabular-nums">{liveStats.totalStudents}</p>
+          <p className="mt-1 font-serif text-3xl font-semibold tabular-nums">{liveStats ? liveStats.totalStudents : "—"}</p>
         </div>
         <div className="editorial-card p-4">
           <p className="text-[11px] uppercase tracking-wider text-ink-muted">At-Risk Flagged</p>
-          <p className="mt-1 font-serif text-3xl font-semibold tabular-nums text-crimson">{DEMO_AT_RISK.length}</p>
+          <p className="mt-1 font-serif text-3xl font-semibold tabular-nums text-crimson">{atRisk.length}</p>
         </div>
         <div className="editorial-card p-4">
           <div className="flex items-center justify-between text-[11px] uppercase tracking-wider text-ink-muted">
@@ -116,7 +165,7 @@ export function AdminPortal({ demoMode }: AdminPortalProps) {
             <Mail className="h-3.5 w-3.5 text-gold" />
           </div>
           <p className="mt-1 font-serif text-3xl font-semibold tabular-nums">
-            {liveStats.brevoSentToday} <span className="font-sans text-sm font-normal text-ink-muted">/ 280 cap</span>
+            {liveStats ? liveStats.brevoSentToday : "—"} <span className="font-sans text-sm font-normal text-ink-muted">/ 280 cap</span>
           </p>
         </div>
       </div>
@@ -184,15 +233,24 @@ export function AdminPortal({ demoMode }: AdminPortalProps) {
           Automatically flags students with ≥ 2 ABSENT assessments or &lt; 45% continuous average for advisor outreach.
         </p>
         <div className="mt-4 divide-y divide-line text-xs">
-          {DEMO_AT_RISK.map((st) => (
-            <div key={st.prn} className="flex flex-wrap items-center justify-between gap-2 py-2.5">
+          {atRisk.length === 0 && (
+            <p className="py-3 text-xs text-ink-muted">
+              No students are flagged. The radar fills as faculty publish marks and absences.
+            </p>
+          )}
+          {atRisk.map((st) => (
+            <div key={`${st.prn ?? st.name}-${st.school ?? ""}`} className="flex flex-wrap items-center justify-between gap-2 py-2.5">
               <div>
-                <span className="font-mono font-semibold text-ink">{st.prn}</span>
+                <span className="font-mono font-semibold text-ink">{st.prn ?? "no PRN"}</span>
                 <span className="mx-2 text-line">|</span>
                 <span className="font-medium text-ink">{st.name}</span>
-                <span className="ml-2 rounded bg-paper px-1.5 py-0.5 font-mono text-[11px]">{st.school}</span>
+                <span className="ml-2 rounded bg-paper px-1.5 py-0.5 font-mono text-[11px]">{st.school ?? "—"}</span>
               </div>
-              <span className="rounded bg-crimson/10 px-2.5 py-0.5 font-medium text-crimson">{st.flag}</span>
+              <span className="rounded bg-crimson/10 px-2.5 py-0.5 font-medium text-crimson">
+                {st.absents >= 2 ? `${st.absents} ABSENT` : ""}
+                {st.absents >= 2 && st.avgPct !== null ? " + " : ""}
+                {st.avgPct !== null ? `${st.avgPct}% avg` : ""}
+              </span>
             </div>
           ))}
         </div>
@@ -260,15 +318,20 @@ export function AdminPortal({ demoMode }: AdminPortalProps) {
           <h2 className="font-serif text-xl font-semibold">Security &amp; Academic Audit Trail</h2>
         </div>
         <div className="mt-4 divide-y divide-line text-xs">
-          {DEMO_AUDIT_LOGS.map((log) => (
+          {auditLogs.length === 0 && (
+            <p className="py-3 text-xs text-ink-muted">No security events recorded yet.</p>
+          )}
+          {auditLogs.map((log) => (
             <div key={log.id} className="flex flex-wrap items-center justify-between gap-2 py-2.5">
               <div className="flex items-center gap-2.5">
                 <span className="rounded bg-paper px-2 py-0.5 font-mono font-semibold text-ink">
-                  {log.eventType}
+                  {log.event_type}
                 </span>
-                <span className="text-ink-muted">{log.target}</span>
+                <span className="truncate text-ink-muted">{log.target_ref ?? "—"}</span>
               </div>
-              <span className="font-mono text-ink-muted">{log.actor}</span>
+              <span className="font-mono text-ink-muted">
+                {new Date(log.created_at).toLocaleString("en-GB", { dateStyle: "short", timeStyle: "short" })}
+              </span>
             </div>
           ))}
         </div>

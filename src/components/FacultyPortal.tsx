@@ -1,7 +1,7 @@
 "use client";
 
 import { AnalyticsPanel } from "@/components/faculty/AnalyticsPanel";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { AlertTriangle, CheckCircle2, Edit3, FileSpreadsheet, GitCompare, MessageSquare, UploadCloud } from "lucide-react";
 import { DEMO_MARKS, DEMO_OFFERINGS, DEMO_RECHECKS, DemoRecheckTicket } from "@/lib/demo/mockData";
 import type { ParseMarksheetResult } from "@/lib/parser/sheetParser";
@@ -14,6 +14,17 @@ interface FacultyPortalProps {
   isTa?: boolean;
 }
 
+interface OfferingRow {
+  id: string;
+  semester?: string;
+  sectionLabel: string;
+  courseCode: string;
+  title: string;
+  enrolledCount: number;
+  publishedCount: number;
+  draftCount: number;
+}
+
 const SAMPLE_FILES = [
   { label: "01 DAA Lab (Lab Sec 8)", href: "/samples/01_DAA_Lab_Sec8.xlsx" },
   { label: "02 End-Sem Lab", href: "/samples/02_EndSem_Lab_Sheet.xlsx" },
@@ -23,25 +34,66 @@ const SAMPLE_FILES = [
   { label: "06 Attendance Sheet (Pass-Through)", href: "/samples/06_CS204_Attendance_Sheet.xlsx" },
 ];
 
-const DEMO_COURSE_TOTALS = [34, 42, 49, 55, 58, 61, 65, 68, 71, 74, 76, 79, 81, 83, 86, 89, 91, 94, 96];
-
 export function FacultyPortal({ demoMode, isTa = false }: FacultyPortalProps) {
   const [cutoffs, setCutoffs] = useState<GradeCutoffs>(DEFAULT_CUTOFFS);
-  const curve = useMemo(() => evaluateGradeCurve(DEMO_COURSE_TOTALS, cutoffs), [cutoffs]);
-  const [selectedOffering, setSelectedOffering] = useState(DEMO_OFFERINGS[0].id);
+  const [distribution, setDistribution] = useState<number[]>([]);
+  const curve = useMemo(() => evaluateGradeCurve(distribution, cutoffs), [distribution, cutoffs]);
+  const [offerings, setOfferings] = useState<OfferingRow[]>(demoMode ? DEMO_OFFERINGS : []);
+  const [selectedOffering, setSelectedOffering] = useState(demoMode ? DEMO_OFFERINGS[0].id : "");
+  const [loadingCourses, setLoadingCourses] = useState(!demoMode);
   const [preview, setPreview] = useState<ParseMarksheetResult | null>(null);
   const [attPreview, setAttPreview] = useState<ParseAttendanceResult | null>(null);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [uploading, setUploading] = useState(false);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [drafts, setDrafts] = useState(DEMO_MARKS);
-  const [tickets, setTickets] = useState<DemoRecheckTicket[]>(DEMO_RECHECKS);
+  const [drafts, setDrafts] = useState(demoMode ? DEMO_MARKS : []);
+  const [tickets, setTickets] = useState<DemoRecheckTicket[]>(demoMode ? DEMO_RECHECKS : []);
   const [replyText, setReplyText] = useState<Record<string, string>>({});
   const [replyScore, setReplyScore] = useState<Record<string, string>>({});
   const [editingMarkId, setEditingMarkId] = useState<string | null>(null);
   const [editVal, setEditVal] = useState("");
   const [editMakeup, setEditMakeup] = useState(false);
+
+  // Real data replaces the demo constants the portal used to render in production.
+  useEffect(() => {
+    if (demoMode) return;
+    let active = true;
+    Promise.all([
+      fetch("/api/faculty/courses", { cache: "no-store" }).then((r) => (r.ok ? r.json() : null)),
+      fetch("/api/faculty/rechecks", { cache: "no-store" }).then((r) => (r.ok ? r.json() : null)),
+    ])
+      .then(([courses, rechecks]) => {
+        if (!active) return;
+        const list = (courses?.offerings ?? []) as OfferingRow[];
+        setOfferings(list);
+        setSelectedOffering((prev) => prev || list[0]?.id || "");
+        if (rechecks?.tickets) setTickets(rechecks.tickets as DemoRecheckTicket[]);
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        if (active) setLoadingCourses(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [demoMode]);
+
+  useEffect(() => {
+    if (demoMode || !selectedOffering) return;
+    let active = true;
+    fetch(`/api/faculty/offerings/${selectedOffering}/marks`, { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (!active || !d) return;
+        setDrafts((d.marks ?? []) as typeof DEMO_MARKS);
+        setDistribution((d.distribution ?? []) as number[]);
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [demoMode, selectedOffering]);
 
   const handleFilePick = async (file: File) => {
     setSelectedFile(file);
@@ -205,7 +257,15 @@ export function FacultyPortal({ demoMode, isTa = false }: FacultyPortalProps) {
         </div>
       )}
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        {DEMO_OFFERINGS.map((off) => (
+        {loadingCourses && (
+          <div className="editorial-card p-4 text-xs text-ink-muted">Loading your courses…</div>
+        )}
+        {!loadingCourses && offerings.length === 0 && (
+          <div className="editorial-card p-4 text-xs text-ink-muted sm:col-span-2 lg:col-span-4">
+            No offerings are assigned to you yet. An administrator creates the offering and attaches you to it.
+          </div>
+        )}
+        {offerings.map((off) => (
           <button
             key={off.id}
             onClick={() => setSelectedOffering(off.id)}

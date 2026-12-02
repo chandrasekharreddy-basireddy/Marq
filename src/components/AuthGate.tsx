@@ -31,6 +31,7 @@ export function AuthGate({ onAuthenticated }: AuthGateProps) {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [fieldError, setFieldError] = useState<string | null>(null);
+  const [campusPhoto, setCampusPhoto] = useState(false);
 
   const emailRef = useRef<HTMLInputElement>(null);
   const passwordRef = useRef<HTMLInputElement>(null);
@@ -691,15 +692,27 @@ export function AuthGate({ onAuthenticated }: AuthGateProps) {
       </div>
 
       <div className="auth-photo">
+        {/* The campus photograph when it exists, the university emblem when it does not. */}
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img
+          className="campus"
           src="/campus-hero.jpg"
           alt="Sai University campus, Paiyanur, Chennai"
-          onError={(e) => {
-            (e.currentTarget as HTMLImageElement).style.display = "none";
-          }}
+          style={{ display: campusPhoto ? "block" : "none" }}
+          onLoad={() => setCampusPhoto(true)}
+          onError={() => setCampusPhoto(false)}
         />
-        <span className="tag">SaiU campus · Paiyanur</span>
+        {!campusPhoto && (
+          <div className="auth-emblem" aria-hidden="true">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src="/saiu-emblem.png" alt="" />
+            <p>
+              Sai University, Chennai
+              <span>One Hub Road · Paiyanur · OMR</span>
+            </p>
+          </div>
+        )}
+        <span className="tag">{campusPhoto ? "SaiU campus · Paiyanur" : "Sai University · est. 2021"}</span>
         <div className="card">
           <div className="t">This term</div>
           <div className="row">

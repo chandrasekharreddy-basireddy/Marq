@@ -2,10 +2,10 @@
   "name": "marq-saiu-portal",
   "version": "1.0.0",
   "private": true,
-  "description": "Marq — Sai University Marks & Assessment Portal PWA with custom Brevo domain auth and Supabase PostgreSQL",
+  "description": "Marq \u2014 Sai University Marks & Assessment Portal PWA with custom Brevo domain auth and Supabase PostgreSQL",
   "scripts": {
     "dev": "next dev",
-    "build": "next build",
+    "build": "NEXT_PUBLIC_BUILD_STAMP=$(date -u +%Y%m%d-%H%M) next build",
     "start": "next start",
     "lint": "next lint",
     "typecheck": "tsc --noEmit",

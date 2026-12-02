@@ -33,7 +33,9 @@ const DEMO_CLASS_DISTRIBUTIONS: Record<string, number[]> = {
 
 export function StudentPortal({ demoMode, userId }: StudentPortalProps) {
   const [activeTab, setActiveTab] = useState<StudentTab>("ledger");
-  const [studentProfile, setStudentProfile] = useState(DEMO_USERS.student);
+  const [studentProfile, setStudentProfile] = useState<typeof DEMO_USERS.student | null>(
+    demoMode ? DEMO_USERS.student : null
+  );
   const [marks, setMarks] = useState<DemoAssessmentMark[]>([]);
   const [rechecks, setRechecks] = useState<DemoRecheckTicket[]>([]);
   const [offlineBanner, setOfflineBanner] = useState<string | null>(null);
@@ -185,7 +187,7 @@ export function StudentPortal({ demoMode, userId }: StudentPortalProps) {
     const res = await fetch("/api/transcript/sign", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ prn: studentProfile.prn, publishedCount: marks.length, weightedAvgPct: avgPct }),
+      body: JSON.stringify({ prn: studentProfile?.prn ?? "", publishedCount: marks.length, weightedAvgPct: avgPct }),
     });
     if (res.ok) {
       const data = await res.json();
@@ -246,8 +248,8 @@ export function StudentPortal({ demoMode, userId }: StudentPortalProps) {
           markId: selectedMark.markId,
           courseCode: selectedMark.courseCode,
           assessmentTitle: selectedMark.assessmentTitle,
-          studentName: studentProfile.fullName,
-          prn: studentProfile.prn,
+          studentName: studentProfile?.fullName ?? "",
+          prn: studentProfile?.prn ?? "",
           reason: recheckReason.trim(),
           status: "open",
           facultyResponse: null,
@@ -278,6 +280,21 @@ export function StudentPortal({ demoMode, userId }: StudentPortalProps) {
     { id: "whatif", label: "What-If" },
     { id: "rechecks", label: "Rechecks" },
   ];
+
+  // In production the identity arrives with the first fetch. Until then, show a
+  // skeleton rather than somebody else's name and PRN.
+  if (!studentProfile) {
+    return (
+      <div className="space-y-4">
+        <div className="editorial-card animate-pulse p-5">
+          <div className="h-3 w-40 rounded bg-line" />
+          <div className="mt-3 h-6 w-64 rounded bg-line" />
+          <div className="mt-3 h-3 w-52 rounded bg-line" />
+        </div>
+        <div className="editorial-card p-5 text-xs text-ink-muted">Loading your ledger…</div>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-4 pb-20 md:pb-8">

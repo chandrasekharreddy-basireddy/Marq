@@ -178,6 +178,9 @@ export function MarqApp() {
             <p className="truncate font-semibold text-white">{activeUser.fullName}</p>
             <p className="truncate font-mono text-[11px] text-slate-400">{activeUser.email}</p>
           </div>
+          <p className="mt-2 font-mono text-[9.5px] uppercase tracking-[0.14em] text-slate-500">
+            v7 · {process.env.NEXT_PUBLIC_BUILD_STAMP ?? "local"}
+          </p>
           {!demoMode && (
             <div className="mt-3 flex gap-2">
               <button

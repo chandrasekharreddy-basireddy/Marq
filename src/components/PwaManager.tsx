@@ -19,8 +19,11 @@ export function PwaManager() {
     // Register Service Worker
     if ("serviceWorker" in navigator) {
       navigator.serviceWorker
-        .register("/sw.js")
+        .register("/sw.js", { updateViaCache: "none" })
         .then((reg) => {
+          // Ask for a fresh worker on every load; the served file carries the
+          // build stamp, so a new deploy always differs from the cached copy.
+          reg.update().catch(() => undefined);
           if (reg.waiting) setSwWaiting(reg.waiting);
           reg.addEventListener("updatefound", () => {
             const next = reg.installing;
@@ -51,7 +54,18 @@ export function PwaManager() {
       setShowIosHint(true);
     }
 
-    return () => window.removeEventListener("beforeinstallprompt", onBeforeInstall);
+    let reloaded = false;
+    const onControllerChange = () => {
+      if (reloaded) return;
+      reloaded = true;
+      window.location.reload();
+    };
+    navigator.serviceWorker.addEventListener("controllerchange", onControllerChange);
+
+    return () => {
+      window.removeEventListener("beforeinstallprompt", onBeforeInstall);
+      navigator.serviceWorker.removeEventListener("controllerchange", onControllerChange);
+    };
   }, []);
 
   const handleInstall = async () => {

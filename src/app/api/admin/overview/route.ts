@@ -1,0 +1,48 @@
+import { NextResponse } from "next/server";
+import { getSessionUser } from "@/lib/auth/session";
+import { getSupabaseAdmin, isDemoMode } from "@/lib/db/supabase";
+import { DEMO_AUDIT_LOGS, DEMO_STAFF_ALLOWLIST } from "@/lib/demo/mockData";
+
+export const dynamic = "force-dynamic";
+
+export async function GET() {
+  if (isDemoMode()) {
+    return NextResponse.json({
+      stats: { totalUsers: 412, totalStudents: 386, publishedAssessments: 28, brevoSentToday: 14 },
+      staffAllowlist: DEMO_STAFF_ALLOWLIST,
+      auditLogs: DEMO_AUDIT_LOGS,
+    });
+  }
+
+  const user = await getSessionUser();
+  if (!user || user.role !== "admin") {
+    return NextResponse.json({ error: "Admin access required." }, { status: 403 });
+  }
+
+  const supabase = getSupabaseAdmin();
+  const startOfDay = new Date();
+  startOfDay.setUTCHours(0, 0, 0, 0);
+
+  const [usersRes, studentsRes, pubRes, brevoRes, staffRes, auditRes] = await Promise.all([
+    supabase.from("users").select("id", { count: "exact", head: true }),
+    supabase.from("students").select("id", { count: "exact", head: true }),
+    supabase.from("assessments").select("id", { count: "exact", head: true }).eq("status", "published"),
+    supabase.from("email_outbox").select("id", { count: "exact", head: true }).eq("status", "sent").gte("created_at", startOfDay.toISOString()),
+    supabase.from("staff_allowlist").select("email, assigned_role, school_code, department, created_at").order("created_at", { ascending: false }),
+    supabase.from("security_audit_logs").select("id, event_type, target_ref, ip_address, created_at").order("created_at", { ascending: false }).limit(40),
+  ]);
+
+  return NextResponse.json(
+    {
+      stats: {
+        totalUsers: usersRes.count ?? 0,
+        totalStudents: studentsRes.count ?? 0,
+        publishedAssessments: pubRes.count ?? 0,
+        brevoSentToday: brevoRes.count ?? 0,
+      },
+      staffAllowlist: staffRes.data ?? [],
+      auditLogs: auditRes.data ?? [],
+    },
+    { headers: { "Cache-Control": "no-store, private" } }
+  );
+}

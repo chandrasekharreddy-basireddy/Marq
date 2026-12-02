@@ -1,0 +1,43 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html {
+    background-color: #F5F7FA;
+    color: #172235;
+    -webkit-font-smoothing: antialiased;
+  }
+  body {
+    background-color: #F5F7FA;
+    color: #172235;
+  }
+}
+
+.editorial-card {
+  background: #FFFFFF;
+  border: 1px solid #DFE5ED;
+  border-radius: 0.625rem;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+@media print {
+  header, aside, nav, footer, .no-print {
+    display: none !important;
+  }
+  body {
+    background: #FFFFFF !important;
+    color: #000000 !important;
+  }
+  .editorial-card {
+    border: 1px solid #CBD5E1 !important;
+    box-shadow: none !important;
+    break-inside: avoid;
+  }
+  .print-only {
+    display: block !important;
+  }
+}

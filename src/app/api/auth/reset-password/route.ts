@@ -1,0 +1,84 @@
+import { NextRequest, NextResponse } from "next/server";
+import { z } from "zod";
+import { validateSaiUniversityEmail } from "@/lib/auth/domain";
+import { hashPassword, hashSecretToken, validatePasswordStrength } from "@/lib/auth/crypto";
+import { checkRateLimit, getClientIp, logSecurityEvent, revokeAllUserSessions, verifyCsrfOrigin } from "@/lib/auth/session";
+import { getSupabaseAdmin, isDemoMode } from "@/lib/db/supabase";
+
+const resetSchema = z.object({
+  email: z.string().min(5).max(254),
+  otp: z.string().regex(/^\d{6}$/, "Code must be 6 digits."),
+  newPassword: z.string().min(10).max(128),
+});
+
+export async function POST(req: NextRequest) {
+  if (!verifyCsrfOrigin(req)) {
+    return NextResponse.json({ error: "Invalid request origin." }, { status: 403 });
+  }
+  if (isDemoMode()) {
+    return NextResponse.json({ error: "Disabled in Demo Mode." }, { status: 400 });
+  }
+
+  const ip = getClientIp(req);
+  if (!(await checkRateLimit(`reset:ip:${ip}`, 10, 900))) {
+    return NextResponse.json({ error: "Too many reset attempts. Try again later." }, { status: 429 });
+  }
+
+  let body: unknown;
+  try {
+    body = await req.json();
+  } catch {
+    return NextResponse.json({ error: "Invalid JSON payload." }, { status: 400 });
+  }
+
+  const parsed = resetSchema.safeParse(body);
+  if (!parsed.success) {
+    return NextResponse.json({ error: "Provide email, 6-digit code, and a strong new password." }, { status: 400 });
+  }
+
+  const domainCheck = validateSaiUniversityEmail(parsed.data.email);
+  if (!domainCheck.valid) {
+    return NextResponse.json({ error: domainCheck.error }, { status: 400 });
+  }
+
+  const pwdCheck = validatePasswordStrength(parsed.data.newPassword);
+  if (!pwdCheck.valid) {
+    return NextResponse.json({ error: pwdCheck.error }, { status: 400 });
+  }
+
+  const email = domainCheck.normalizedEmail;
+  const otpHash = hashSecretToken(parsed.data.otp, "otp");
+  const supabase = getSupabaseAdmin();
+
+  const { data: status } = await supabase.rpc("verify_and_consume_otp", {
+    p_email: email,
+    p_purpose: "password_reset",
+    p_otp_hash: otpHash,
+  });
+
+  if (status !== "ok") {
+    return NextResponse.json({ error: "Invalid or expired reset code." }, { status: 400 });
+  }
+
+  const newHash = await hashPassword(parsed.data.newPassword);
+  const { data: user } = await supabase
+    .from("users")
+    .update({
+      password_hash: newHash,
+      email_verified: true,
+      failed_login_attempts: 0,
+      locked_until: null,
+      updated_at: new Date().toISOString(),
+    })
+    .eq("email", email)
+    .select("id")
+    .single();
+
+  if (user) {
+    // SECURITY: Revoke all existing sessions on password reset
+    await revokeAllUserSessions(user.id);
+    await logSecurityEvent(user.id, "AUTH_PASSWORD_RESET_COMPLETED", email, ip);
+  }
+
+  return NextResponse.json({ ok: true, message: "Password updated and all previous sessions signed out. You can now log in." });
+}

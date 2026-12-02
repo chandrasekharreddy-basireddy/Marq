@@ -1,0 +1,523 @@
+"use client";
+
+import { useEffect, useMemo, useState } from "react";
+import { AlertCircle, Bell, Calculator, CheckCircle2, FileText, MessageSquarePlus, Printer, ShieldCheck, WifiOff } from "lucide-react";
+import { DEMO_MARKS, DEMO_RECHECKS, DEMO_USERS, DemoAssessmentMark, DemoRecheckTicket } from "@/lib/demo/mockData";
+import { loadOfflineMarks, saveOfflineMarks } from "@/lib/pwa/offlineMarks";
+import { computeAnonymousClassStats, computeSgpa, simulateCourseGrade } from "@/lib/academics/gradeSimulator";
+import { computeDegreeAudit } from "@/lib/academics/creditAudit";
+import { GpaCalculator } from "@/components/GpaCalculator";
+
+interface StudentPortalProps {
+  demoMode: boolean;
+  userId: string;
+}
+
+type StudentTab = "ledger" | "gpa" | "whatif" | "rechecks";
+
+const DEMO_CLASS_DISTRIBUTIONS: Record<string, number[]> = {
+  "a-1": [12, 14, 15.5, 16, 17, 18.5, 19, 19.5, 20],
+  "a-2": [14, 17, 19, 21.5, 23, 24.5, 26.5, 28, 29],
+  "a-3": [9, 10.5, 11, 12, 12.5, 13, 14, 14.5, 15],
+};
+
+export function StudentPortal({ demoMode, userId }: StudentPortalProps) {
+  const [activeTab, setActiveTab] = useState<StudentTab>("ledger");
+  const [studentProfile, setStudentProfile] = useState(DEMO_USERS.student);
+  const [marks, setMarks] = useState<DemoAssessmentMark[]>([]);
+  const [rechecks, setRechecks] = useState<DemoRecheckTicket[]>([]);
+  const [offlineBanner, setOfflineBanner] = useState<string | null>(null);
+  const [selectedMark, setSelectedMark] = useState<DemoAssessmentMark | null>(null);
+  const [recheckReason, setRecheckReason] = useState("");
+  const [recheckStatus, setRecheckStatus] = useState<string | null>(null);
+  const [pushState, setPushState] = useState<"idle" | "enabled" | "unsupported">("idle");
+  const [verifyUrl, setVerifyUrl] = useState<string | null>(null);
+  const [simScores, setSimScores] = useState<Record<string, number>>({
+    CS201: 84,
+    CS204: 80,
+    CS208: 88,
+    ETA102: 76,
+  });
+
+  const degreeAudit = useMemo(
+    () =>
+      computeDegreeAudit([
+        { semester: "Fall 2025", sgpa: 8.67, creditsEarned: 18, breakdown: { core: 12, lab: 2, elective_eta: 4, minor: 0 } },
+        { semester: "Spring 2026", sgpa: 9.83, creditsEarned: 24, breakdown: { core: 14, lab: 2, elective_eta: 6, minor: 2 } },
+      ]),
+    []
+  );
+
+  useEffect(() => {
+    let active = true;
+    async function load() {
+      if (demoMode) {
+        const published = DEMO_MARKS.filter((m) => m.status === "published");
+        setMarks(published);
+        setRechecks(DEMO_RECHECKS);
+        await saveOfflineMarks(userId, { marks: published, rechecks: DEMO_RECHECKS });
+        return;
+      }
+
+      try {
+        const res = await fetch("/api/student/marks", { cache: "no-store" });
+        if (!res.ok) throw new Error("Network error");
+        const data = await res.json();
+        if (!active) return;
+        const normalized: DemoAssessmentMark[] = (data.marks || []).map((row: Record<string, unknown>) => {
+          const assess = (row.assessments || {}) as Record<string, unknown>;
+          const off = (assess.course_offerings || {}) as Record<string, unknown>;
+          const course = (off.courses || {}) as Record<string, unknown>;
+          return {
+            markId: String(row.id),
+            assessmentId: String(assess.id),
+            courseCode: String(course.code || ""),
+            courseTitle: String(course.title || ""),
+            sectionLabel: String(off.section_label || ""),
+            sectionKind: (off.section_kind as "theory" | "lab" | "elective") || "theory",
+            schoolCode: String(course.school_code || ""),
+            assessmentTitle: String(assess.title || ""),
+            componentType: String(assess.component_type || ""),
+            score: row.score === null ? null : Number(row.score),
+            maxMarks: Number(assess.max_marks || 100),
+            weightagePct: Number(assess.weightage_pct || 0),
+            attendanceStatus: (row.attendance_status as DemoAssessmentMark["attendanceStatus"]) || "present",
+            status: "published",
+            publishedAt: (assess.published_at as string) || null,
+            remarks: (row.remarks as string) || null,
+          };
+        });
+        if (data.student) {
+          setStudentProfile({
+            ...DEMO_USERS.student,
+            fullName: data.student.full_name || DEMO_USERS.student.fullName,
+            prn: data.student.prn || "Pending PRN",
+            provisionalNo: data.student.provisional_no || "—",
+            applicationNo: data.student.application_no || "—",
+            theorySection: data.student.theory_section || "—",
+            labSection: data.student.lab_section || "—",
+            etaGroup: data.student.eta_group || "—",
+          });
+        }
+        setMarks(normalized);
+        setRechecks(data.rechecks || []);
+        setOfflineBanner(null);
+        await saveOfflineMarks(userId, { marks: normalized, rechecks: data.rechecks || [] });
+      } catch {
+        const cached = await loadOfflineMarks(userId);
+        if (active && cached) {
+          const snap = cached.payload as { marks: DemoAssessmentMark[]; rechecks: DemoRecheckTicket[] };
+          setMarks(snap.marks || []);
+          setRechecks(snap.rechecks || []);
+          setOfflineBanner(`Offline mode — synced ${new Date(cached.syncedAt).toLocaleString()}`);
+        }
+      }
+    }
+    load();
+    return () => {
+      active = false;
+    };
+  }, [demoMode, userId]);
+
+  const graded = marks.filter((m) => m.attendanceStatus === "present" && m.score !== null);
+  const avgPct =
+    graded.length > 0
+      ? Math.round((graded.reduce((acc, m) => acc + ((m.score ?? 0) / m.maxMarks) * 100, 0) / graded.length) * 10) / 10
+      : 0;
+
+  const simulations = useMemo(() => {
+    const byCourse = new Map<string, { earnedWeight: number; completedWeight: number; credits: number }>();
+    for (const m of marks) {
+      const cur = byCourse.get(m.courseCode) || { earnedWeight: 0, completedWeight: 0, credits: m.courseCode === "CS201" ? 2 : 4 };
+      const w = m.weightagePct > 0 ? m.weightagePct : 25;
+      if (m.attendanceStatus === "present" && m.score !== null) {
+        cur.earnedWeight += (m.score / m.maxMarks) * w;
+        cur.completedWeight += w;
+      } else if (m.attendanceStatus === "absent") {
+        cur.completedWeight += w;
+      }
+      byCourse.set(m.courseCode, cur);
+    }
+    return Array.from(byCourse.entries()).map(([courseCode, info]) =>
+      simulateCourseGrade({
+        courseCode,
+        credits: info.credits,
+        earnedWeightPct: Math.round(info.earnedWeight * 10) / 10,
+        completedWeightPct: Math.min(100, info.completedWeight),
+        simulatedRemainingPct: simScores[courseCode] ?? 80,
+      })
+    );
+  }, [marks, simScores]);
+
+  const projectedSgpa = computeSgpa(
+    simulations.map((s) => ({ credits: s.courseCode === "CS201" ? 2 : 4, points: s.grade.points }))
+  );
+
+  const handleSignTranscript = async () => {
+    const res = await fetch("/api/transcript/sign", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ prn: studentProfile.prn, publishedCount: marks.length, weightedAvgPct: avgPct }),
+    });
+    if (res.ok) {
+      const data = await res.json();
+      setVerifyUrl(data.verifyPath);
+    }
+  };
+
+  const handleEnablePush = async () => {
+    if (demoMode) {
+      setPushState("enabled");
+      return;
+    }
+    if (!("Notification" in window)) {
+      setPushState("unsupported");
+      return;
+    }
+    const perm = await Notification.requestPermission();
+    if (perm === "granted") setPushState("enabled");
+  };
+
+  const submitRecheck = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedMark || recheckReason.trim().length < 10) return;
+    if (demoMode) {
+      setRechecks((prev) => [
+        {
+          id: `rc-${Date.now()}`,
+          markId: selectedMark.markId,
+          courseCode: selectedMark.courseCode,
+          assessmentTitle: selectedMark.assessmentTitle,
+          studentName: studentProfile.fullName,
+          prn: studentProfile.prn,
+          reason: recheckReason.trim(),
+          status: "open",
+          facultyResponse: null,
+          createdAt: new Date().toISOString(),
+        },
+        ...prev,
+      ]);
+      setRecheckReason("");
+      setSelectedMark(null);
+      setRecheckStatus("Recheck ticket submitted.");
+      return;
+    }
+    const res = await fetch("/api/student/recheck", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ markId: selectedMark.markId, reason: recheckReason.trim() }),
+    });
+    if (res.ok) {
+      setRecheckReason("");
+      setSelectedMark(null);
+      setRecheckStatus("Recheck request submitted and logged.");
+    }
+  };
+
+  const TABS: Array<{ id: StudentTab; label: string }> = [
+    { id: "ledger", label: "Ledger" },
+    { id: "gpa", label: "GPA /100" },
+    { id: "whatif", label: "What-If" },
+    { id: "rechecks", label: "Rechecks" },
+  ];
+
+  return (
+    <div className="space-y-4 pb-20 md:pb-8">
+      {/* Desktop Tabs */}
+      <div className="no-print hidden gap-2 md:flex">
+        {TABS.map((t) => (
+          <button
+            key={t.id}
+            onClick={() => setActiveTab(t.id)}
+            className={`rounded-xl border px-4 py-2 text-sm font-semibold transition ${
+              activeTab === t.id
+                ? "border-ink bg-ink text-paper"
+                : "border-line bg-white text-ink-muted hover:bg-cream hover:text-ink"
+            }`}
+          >
+            {t.label}
+          </button>
+        ))}
+      </div>
+
+      {offlineBanner && (
+        <div className="no-print flex items-center gap-2 rounded-xl border border-gold/40 bg-gold/10 px-4 py-3 text-xs text-ink">
+          <WifiOff className="h-4 w-4 shrink-0 text-gold" />
+          <span>{offlineBanner}</span>
+        </div>
+      )}
+
+      {activeTab === "gpa" && <GpaCalculator />}
+
+      {activeTab === "ledger" && (
+        <div className="space-y-4">
+          <div className="rounded-xl bg-navy-deep p-5 text-white shadow-sm">
+            <p className="font-mono text-[10.5px] font-semibold uppercase tracking-[0.15em] text-academic-soft/80">
+              3-Stage Identity · Batch 2029
+            </p>
+            <h2 className="mt-1 font-serif text-2xl font-semibold text-white">{studentProfile.fullName}</h2>
+            <div className="mt-2 flex flex-wrap gap-2 font-mono text-xs">
+              <span className="rounded-md bg-academic px-2.5 py-1 text-white">PRN {studentProfile.prn}</span>
+              <span className="rounded-md bg-white/10 px-2.5 py-1 text-slate-200">
+                {studentProfile.theorySection} · {studentProfile.labSection} · {studentProfile.etaGroup}
+              </span>
+            </div>
+            <div className="no-print mt-3 flex flex-wrap gap-2">
+              <button
+                onClick={handleEnablePush}
+                className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-line bg-paper px-3 text-xs font-semibold text-ink hover:bg-cream"
+              >
+                <Bell className="h-3.5 w-3.5 text-gold" />
+                {pushState === "enabled" ? "Push: ON" : "Push Alerts"}
+              </button>
+              <button
+                onClick={handleSignTranscript}
+                className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-line bg-paper px-3 text-xs font-semibold text-ink hover:bg-cream"
+              >
+                <ShieldCheck className="h-3.5 w-3.5 text-sage" /> Verify Link
+              </button>
+              <button
+                onClick={() => window.print()}
+                className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-line bg-paper px-3 text-xs font-semibold text-ink hover:bg-cream"
+              >
+                <Printer className="h-3.5 w-3.5" /> Print PDF
+              </button>
+            </div>
+          </div>
+
+          {verifyUrl && (
+            <div className="editorial-card border-sage/40 bg-sage/5 p-4 text-xs">
+              <p className="font-semibold text-ink">Signed HMAC-SHA256 Verification Link</p>
+              <a href={verifyUrl} target="_blank" rel="noreferrer" className="mt-1 inline-block break-all font-mono text-crimson underline">
+                {verifyUrl}
+              </a>
+            </div>
+          )}
+
+          {/* KPI Grid */}
+          <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4 sm:gap-3.5">
+            <div className="editorial-card p-3.5">
+              <p className="text-[10.5px] uppercase tracking-wider text-ink-muted">Published</p>
+              <p className="mt-1 font-serif text-3xl font-bold tabular-nums">{marks.length}</p>
+            </div>
+            <div className="editorial-card p-3.5">
+              <p className="text-[10.5px] uppercase tracking-wider text-ink-muted">Weighted Avg</p>
+              <p className="mt-1 font-serif text-3xl font-bold tabular-nums text-sage">{avgPct}%</p>
+            </div>
+            <div className="editorial-card p-3.5">
+              <p className="text-[10.5px] uppercase tracking-wider text-ink-muted">CGPA</p>
+              <p className="mt-1 font-serif text-3xl font-bold tabular-nums">{degreeAudit.cgpa}</p>
+            </div>
+            <div className="editorial-card p-3.5">
+              <p className="text-[10.5px] uppercase tracking-wider text-ink-muted">Rechecks</p>
+              <p className="mt-1 font-serif text-3xl font-bold tabular-nums">{rechecks.length}</p>
+            </div>
+          </div>
+
+          {/* Mobile-First Stacked Published Marks Cards */}
+          <div className="editorial-card p-4 sm:p-5">
+            <div className="flex items-center justify-between">
+              <h3 className="font-serif text-lg font-semibold">Published Marks</h3>
+              <span className="inline-flex items-center gap-1 rounded-full bg-sage/10 px-2.5 py-0.5 font-mono text-[11px] font-semibold text-sage">
+                <CheckCircle2 className="h-3 w-3" /> Synced
+              </span>
+            </div>
+            <div className="mt-3 space-y-2.5">
+              {marks.map((m) => {
+                const stats = demoMode
+                  ? computeAnonymousClassStats(DEMO_CLASS_DISTRIBUTIONS[m.assessmentId] || [], m.score)
+                  : null;
+                return (
+                  <div key={m.markId} className="rounded-xl border border-line bg-paper p-3.5">
+                    <div className="flex items-start justify-between gap-3">
+                      <div>
+                        <span className="font-mono text-[11px] font-bold text-crimson">
+                          {m.courseCode} · {m.sectionLabel}
+                        </span>
+                        <p className="mt-0.5 text-sm font-semibold text-ink">{m.assessmentTitle}</p>
+                        <p className="text-xs text-ink-muted">{m.courseTitle}</p>
+                      </div>
+                      <div className="shrink-0 text-right font-mono">
+                        {m.attendanceStatus === "absent" ? (
+                          <span className="rounded-full bg-crimson/10 px-2.5 py-1 text-xs font-bold text-crimson">
+                            ABSENT
+                          </span>
+                        ) : (
+                          <span className="text-lg font-bold text-ink">
+                            {m.score}
+                            <span className="text-xs font-normal text-ink-muted">/{m.maxMarks}</span>
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                    <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-line/70 pt-2.5 text-xs text-ink-muted">
+                      <span className="font-mono text-[11px]">
+                        {stats ? `Class Med ${stats.median} · Hi ${stats.highest}${stats.studentPercentile ? ` · ${stats.studentPercentile}th pct` : ""}` : m.remarks || "Published"}
+                      </span>
+                      <button
+                        onClick={() => { setSelectedMark(m); setRecheckStatus(null); }}
+                        className="no-print inline-flex items-center gap-1 rounded-lg border border-line bg-white px-2.5 py-1 text-xs font-semibold text-ink hover:bg-cream"
+                      >
+                        <MessageSquarePlus className="h-3.5 w-3.5" /> Recheck
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          {demoMode && (
+            <div className="editorial-card p-4 sm:p-5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="font-serif text-lg font-semibold">Uploaded Attendance Snapshot</h3>
+                <span className="rounded-full bg-cream px-2.5 py-0.5 font-mono text-[11px] text-ink-muted">As-Is from File</span>
+              </div>
+              <div className="mt-3 grid grid-cols-2 gap-2.5 font-mono text-xs sm:grid-cols-4">
+                <div className="rounded-xl border border-line bg-paper p-3"><p className="text-[10px] uppercase text-ink-muted">Held</p><p className="mt-1 text-base font-bold">28</p></div>
+                <div className="rounded-xl border border-line bg-paper p-3"><p className="text-[10px] uppercase text-ink-muted">Attended</p><p className="mt-1 text-base font-bold">25</p></div>
+                <div className="rounded-xl border border-line bg-paper p-3"><p className="text-[10px] uppercase text-ink-muted">Attendance %</p><p className="mt-1 text-base font-bold text-sage">89.3%</p></div>
+                <div className="rounded-xl border border-line bg-paper p-3"><p className="text-[10px] uppercase text-ink-muted">Remarks</p><p className="mt-1 text-xs font-semibold">On-Duty (1)</p></div>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {activeTab === "whatif" && (
+        <div className="space-y-4">
+          <div className="editorial-card p-4 sm:p-5">
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <p className="font-mono text-[10.5px] font-semibold uppercase tracking-[0.15em] text-crimson">Interactive Projection</p>
+                <h2 className="font-serif text-2xl font-semibold">What-If SGPA Simulator</h2>
+              </div>
+              <span className="rounded-full bg-ink px-3.5 py-1.5 font-mono text-sm font-bold text-paper">
+                SGPA {projectedSgpa}
+              </span>
+            </div>
+            <div className="mt-4 space-y-3">
+              {simulations.map((sim) => (
+                <div key={sim.courseCode} className="rounded-xl border border-line bg-paper p-3.5">
+                  <div className="flex items-center justify-between">
+                    <span className="font-mono text-xs font-bold text-crimson">{sim.courseCode}</span>
+                    <span className="rounded-full bg-ink px-2.5 py-0.5 font-mono text-xs font-semibold text-paper">
+                      {sim.grade.letter} · {sim.projectedTotalPct}%
+                    </span>
+                  </div>
+                  <p className="mt-2 text-xs text-ink-muted">
+                    Expected on remaining {sim.remainingWeightPct}%: <strong className="font-mono text-ink">{simScores[sim.courseCode] ?? 80}%</strong>
+                  </p>
+                  <input
+                    type="range"
+                    min={0}
+                    max={100}
+                    value={simScores[sim.courseCode] ?? 80}
+                    onChange={(e) => setSimScores((p) => ({ ...p, [sim.courseCode]: Number(e.target.value) }))}
+                    className="mt-1.5 w-full accent-ink"
+                  />
+                  <div className="mt-2 flex flex-wrap gap-2 font-mono text-[11px] text-ink-muted">
+                    {(["O", "A+", "A"] as const).map((t) => (
+                      <span key={t} className="rounded border border-line bg-white px-2 py-0.5">
+                        For {t}: <strong>{sim.neededForTarget[t] === null ? "Unreachable" : `${sim.neededForTarget[t]}%`}</strong>
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          <div className="editorial-card p-4 sm:p-5">
+            <h3 className="font-serif text-lg font-semibold">Degree Credit Audit ({degreeAudit.totalCreditsEarned} / {degreeAudit.targetCredits} cr)</h3>
+            <div className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+              {degreeAudit.buckets.map((b) => (
+                <div key={b.key} className="rounded-xl border border-line bg-paper p-3.5">
+                  <div className="flex justify-between text-xs font-semibold">
+                    <span>{b.label}</span>
+                    <span className="font-mono text-ink-muted">{b.earned}/{b.required}</span>
+                  </div>
+                  <div className="mt-2 h-2 overflow-hidden rounded-full bg-line">
+                    <div className="h-full rounded-full bg-ink" style={{ width: `${b.pct}%` }} />
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {activeTab === "rechecks" && (
+        <div className="editorial-card p-4 sm:p-5">
+          <h2 className="font-serif text-2xl font-semibold">Your Recheck Tickets</h2>
+          {recheckStatus && <p className="mt-2 text-xs font-semibold text-sage">{recheckStatus}</p>}
+          <div className="mt-3 space-y-2.5">
+            {rechecks.map((rc) => (
+              <div key={rc.id} className="rounded-xl border border-line bg-paper p-3.5 text-sm">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-mono text-xs font-bold">{rc.courseCode} · {rc.assessmentTitle}</span>
+                  <span className="rounded-full bg-gold/15 px-2.5 py-0.5 font-mono text-[11px] uppercase">{rc.status.replace("_", " ")}</span>
+                </div>
+                <p className="mt-1.5 text-xs text-ink-muted">{rc.reason}</p>
+                {rc.facultyResponse && (
+                  <p className="mt-2 flex items-center gap-1.5 text-xs text-sage">
+                    <AlertCircle className="h-3.5 w-3.5" /> Faculty: {rc.facultyResponse}
+                  </p>
+                )}
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* Bottom Sheet Recheck Modal */}
+      {selectedMark && (
+        <div className="fixed inset-0 z-50 flex items-end justify-center bg-ink/50 p-3 md:items-center">
+          <div className="w-full max-w-md rounded-2xl bg-white p-5 shadow-2xl">
+            <h4 className="font-serif text-xl font-semibold">Recheck — {selectedMark.courseCode}</h4>
+            <p className="mt-1 text-xs text-ink-muted">{selectedMark.assessmentTitle}</p>
+            <form onSubmit={submitRecheck} className="mt-3 space-y-3">
+              <textarea
+                required
+                minLength={10}
+                maxLength={1000}
+                rows={3}
+                value={recheckReason}
+                onChange={(e) => setRecheckReason(e.target.value)}
+                placeholder="Explain the question number or totaling discrepancy..."
+                className="w-full rounded-xl border border-line bg-paper p-3 text-base md:text-sm focus:border-ink focus:outline-none"
+              />
+              <div className="flex gap-2">
+                <button type="submit" className="flex-1 rounded-xl bg-ink py-2.5 text-xs font-semibold text-paper">
+                  Submit Ticket
+                </button>
+                <button type="button" onClick={() => setSelectedMark(null)} className="rounded-xl border border-line px-4 py-2.5 text-xs font-semibold">
+                  Cancel
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Mobile Native Bottom Navigation Bar */}
+      <nav className="no-print fixed bottom-0 left-0 right-0 z-40 flex h-16 items-stretch justify-around border-t border-line bg-white/95 backdrop-blur-md md:hidden">
+        {TABS.map((t) => (
+          <button
+            key={t.id}
+            onClick={() => setActiveTab(t.id)}
+            className={`flex flex-1 flex-col items-center justify-center gap-1 text-[11px] font-semibold ${
+              activeTab === t.id ? "text-ink" : "text-ink-muted"
+            }`}
+          >
+            {t.id === "ledger" && <FileText className="h-4 w-4" />}
+            {t.id === "gpa" && <Calculator className="h-4 w-4" />}
+            {t.id === "whatif" && <ShieldCheck className="h-4 w-4" />}
+            {t.id === "rechecks" && <MessageSquarePlus className="h-4 w-4" />}
+            <span>{t.label}</span>
+          </button>
+        ))}
+      </nav>
+    </div>
+  );
+}

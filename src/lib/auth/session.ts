@@ -3,7 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getSupabaseAdmin } from "@/lib/db/supabase";
 import { generateSessionToken, hashSecretToken } from "@/lib/auth/crypto";
 
-export type UserRole = "student" | "ta" | "faculty" | "admin";
+export type UserRole = "student" | "ta" | "faculty" | "admin" | "hod" | "exam_cell";
 
 export interface SessionUser {
   id: string;

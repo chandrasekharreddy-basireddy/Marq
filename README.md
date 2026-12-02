@@ -1,6 +1,6 @@
 # Marq — Sai University Marks & Assessment Portal (PWA)
 
-> **Build note (v5):** this build fixes the PWA manifest, batches the marks-upload writes, moves the Excel parser to a patched SheetJS build, and upgrades Next.js to 15.5.29 + React 19. See `FIXES_V5.md` for what changed and what is still open.
+> **Build note (v6):** adds course/offering management, roster import, marksheet templates, real SGPA/CGPA, attendance shortage maths, working notifications, recheck deadlines, PDF transcripts, faculty analytics, HOD/Exam Cell roles and co-teaching. `FIXES_V5.md` covers the previous build; `FIXES_V6.md` covers this one.
 
 **Marq** is a domain-locked, installable Progressive Web App (PWA) built for **Sai University, Chennai** (`@*.saiuniversity.edu.in` and `@saiuniversity.edu.in`) using **Next.js App Router**, **Supabase PostgreSQL**, **Brevo Transactional Email**, and **Vercel**.
 
@@ -25,7 +25,7 @@ Open `http://localhost:3000`. With `NEXT_PUBLIC_DEMO_MODE=true` locally, you can
 **Repository:** https://github.com/chandrasekharreddy-basireddy/Marq (private, branch `main`)
 
 **Supabase project:** `Marq` — ref `brtgobbowtiggixgmvkz`, region `ap-south-1` (Mumbai).
-All six migrations in `supabase/migrations/` are already applied to it: 21 tables, RLS enabled **and forced** on every one, zero table grants to `anon`, and the `check_rate_limit` / `verify_and_consume_otp` RPCs in place. Seeded: 8 schools, 5 courses, 2 semesters, and two pre-authorised staff emails (`registrar@saiuniversity.edu.in` → admin, `dean.scds@saiuniversity.edu.in` → faculty).
+All seven migrations in `supabase/migrations/` are already applied to it: 24 tables, RLS enabled **and forced** on every one, zero table grants to `anon`, and the `check_rate_limit` / `verify_and_consume_otp` RPCs in place. Seeded: 8 schools, 5 courses, 2 semesters, and two pre-authorised staff emails (`registrar@saiuniversity.edu.in` → admin, `dean.scds@saiuniversity.edu.in` → faculty).
 
 The database is intentionally empty of students, offerings and enrolments. Run `supabase/seed_demo_offering.sql` if you want a Fall 2026 course and a six-student roster to test uploads against; the file also contains the two statements that remove it again.
 
@@ -47,6 +47,9 @@ Set these in Vercel → Project Settings → Environment Variables (Production, 
 | `BREVO_SENDER_EMAIL` | a sender on a domain verified in Brevo |
 | `BREVO_SENDER_NAME` | `Marq — Sai University Portal` |
 | `NEXT_PUBLIC_DEMO_MODE` | `false` |
+| `VAPID_PUBLIC_KEY` | only for Web Push — `npx web-push generate-vapid-keys` |
+| `VAPID_PRIVATE_KEY` | only for Web Push (server-side only) |
+| `RECHECK_WINDOW_DAYS` | optional, defaults to `7` |
 
 Two things that bite here:
 

@@ -26,6 +26,8 @@ const securityHeaders = [
 
 const nextConfig = {
   reactStrictMode: true,
+  // pdfkit reads its font metrics at runtime; keep it out of the webpack bundle.
+  serverExternalPackages: ["pdfkit"],
   poweredByHeader: false,
   async headers() {
     return [

@@ -3,6 +3,8 @@ import { getClientIp, getSessionUser, logSecurityEvent, verifyCsrfOrigin } from 
 import { getSupabaseAdmin, isDemoMode } from "@/lib/db/supabase";
 import { parseMarksheetBuffer } from "@/lib/parser/sheetParser";
 import { isAttendanceWorkbook, parseAttendanceBuffer } from "@/lib/parser/attendanceParser";
+import { resolveOfferingAccess } from "@/lib/auth/offeringAccess";
+import { parseAttendanceNumbers, DEFAULT_ATTENDANCE_THRESHOLD } from "@/lib/academics/attendance";
 
 const MAX_FILE_BYTES = 5 * 1024 * 1024;
 const ALLOWED_EXTENSIONS = new Set([".xlsx", ".xls", ".csv"]);
@@ -26,19 +28,13 @@ async function assertOfferingUploadAccess(
   user: { id: string; role: string },
   offering: { id: string; faculty_user_id: string | null; semester: string }
 ): Promise<NextResponse | null> {
-  if (user.role === "faculty" && offering.faculty_user_id !== user.id) {
+  // Owners, co-teachers and TAs all pass; anyone else does not.
+  const access = await resolveOfferingAccess(user.id, user.role as never, {
+    id: offering.id,
+    faculty_user_id: offering.faculty_user_id,
+  });
+  if (!access.allowed) {
     return NextResponse.json({ error: "You are not assigned to this course offering." }, { status: 403 });
-  }
-  if (user.role === "ta") {
-    const { data: taAssign } = await supabase
-      .from("offering_tas")
-      .select("id")
-      .eq("offering_id", offering.id)
-      .eq("ta_user_id", user.id)
-      .maybeSingle();
-    if (!taAssign) {
-      return NextResponse.json({ error: "TA is not assigned to this course offering." }, { status: 403 });
-    }
   }
   const { data: semRow } = await supabase
     .from("semesters")
@@ -161,12 +157,18 @@ export async function POST(req: NextRequest) {
         (row.email && byEmail.get(row.email.toLowerCase())) ||
         null;
       if (!sid) continue;
+      // Compute the numbers students actually need, not just the raw columns.
+      const numbers = parseAttendanceNumbers(row.values);
       const { error: upErr } = await supabase.from("attendance_snapshots").upsert(
         {
           offering_id: offeringId,
           student_id: sid,
           source_filename: file.name.slice(0, 180),
           columns_json: row.values,
+          classes_held: numbers.classesHeld,
+          classes_attended: numbers.classesAttended,
+          attendance_pct: numbers.pct,
+          threshold_pct: DEFAULT_ATTENDANCE_THRESHOLD,
           uploaded_by: user.id,
           updated_at: new Date().toISOString(),
         },

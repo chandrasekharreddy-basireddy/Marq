@@ -1,0 +1,129 @@
+/**
+ * Attendance arithmetic.
+ *
+ * Faculty upload attendance sheets as-is; the columns are stored verbatim in
+ * `attendance_snapshots.columns_json`. These helpers turn those labels into
+ * numbers, then apply the university's shortage rule.
+ */
+
+export const DEFAULT_ATTENDANCE_THRESHOLD = 75;
+
+export interface AttendanceNumbers {
+  classesHeld: number | null;
+  classesAttended: number | null;
+  pct: number | null;
+}
+
+export interface AttendanceShortage {
+  isShort: boolean;
+  /** How many consecutive classes must be attended to reach the threshold. */
+  classesNeeded: number;
+  /** How many more can be missed and still stay above it. */
+  classesCanMiss: number;
+}
+
+function toNumber(raw: unknown): number | null {
+  if (raw === null || raw === undefined) return null;
+  const text = String(raw).replace(/[%,]/g, "").trim();
+  if (!text || text === "—" || text === "-" || text.toLowerCase() === "na") return null;
+  const n = Number(text);
+  return Number.isFinite(n) ? n : null;
+}
+
+function findColumn(values: Record<string, string>, patterns: RegExp[]): string | null {
+  for (const [label, raw] of Object.entries(values)) {
+    const text = label.toLowerCase();
+    if (raw === undefined) continue;
+    if (patterns.some((p) => p.test(text))) return label;
+  }
+  return null;
+}
+
+/**
+ * Reads classes held / attended / percentage out of a parsed attendance row.
+ * Order matters: "classes attended" must be tested before the generic
+ * "attendance %" pattern, and "held" before "attended".
+ */
+export function parseAttendanceNumbers(values: Record<string, string>): AttendanceNumbers {
+  const heldCol = findColumn(values, [/held/, /^total classes/, /sessions/]);
+  const attendedCol = findColumn(values, [/attended/, /^present/, /^att\b/]);
+  const pctCol = findColumn(values, [/%/, /percent/, /^attendance$/]);
+
+  let classesHeld = heldCol ? toNumber(values[heldCol]) : null;
+  let classesAttended = attendedCol && attendedCol !== heldCol ? toNumber(values[attendedCol]) : null;
+  let pct = pctCol && pctCol !== heldCol && pctCol !== attendedCol ? toNumber(values[pctCol]) : null;
+
+  if (classesHeld !== null && classesHeld <= 0) classesHeld = null;
+  if (classesAttended !== null && (classesAttended < 0 || (classesHeld !== null && classesAttended > classesHeld))) {
+    classesAttended = classesHeld; // a data-entry overshoot should not read as >100%
+  }
+
+  if (pct === null && classesHeld !== null && classesAttended !== null) {
+    pct = (classesAttended / classesHeld) * 100;
+  }
+  if (pct !== null) pct = Math.max(0, Math.min(100, Math.round(pct * 100) / 100));
+
+  return { classesHeld, classesAttended, pct };
+}
+
+/**
+ * Standard shortage maths.
+ *   need (attended + x) / (held + x) >= threshold
+ *   => x >= (threshold*held - attended) / (1 - threshold)
+ */
+export function computeShortage(
+  classesHeld: number | null,
+  classesAttended: number | null,
+  pct: number | null,
+  threshold: number = DEFAULT_ATTENDANCE_THRESHOLD
+): AttendanceShortage {
+  const t = Math.max(1, Math.min(100, threshold)) / 100;
+  const held = classesHeld ?? 0;
+  const attended = classesAttended ?? 0;
+
+  const current = pct ?? (held > 0 ? (attended / held) * 100 : null);
+  if (current === null) return { isShort: false, classesNeeded: 0, classesCanMiss: 0 };
+
+  if (current + 0.0001 < threshold) {
+    if (t >= 1) return { isShort: true, classesNeeded: Number.MAX_SAFE_INTEGER, classesCanMiss: 0 };
+    const needed = Math.ceil((t * held - attended) / (1 - t));
+    return { isShort: true, classesNeeded: Math.max(0, needed), classesCanMiss: 0 };
+  }
+
+  // Safe for now: how many future classes can be skipped?
+  const canMiss = t >= 1 ? 0 : Math.floor((attended - t * held) / t);
+  return { isShort: false, classesNeeded: 0, classesCanMiss: Math.max(0, canMiss) };
+}
+
+export interface AttendanceSummary {
+  totalHeld: number;
+  totalAttended: number;
+  overallPct: number | null;
+  coursesBelowThreshold: number;
+  threshold: number;
+}
+
+export function summariseAttendance(
+  rows: Array<{ classesHeld: number | null; classesAttended: number | null; pct: number | null; thresholdPct?: number | null }>
+): AttendanceSummary {
+  let held = 0;
+  let attended = 0;
+  let below = 0;
+  let threshold = DEFAULT_ATTENDANCE_THRESHOLD;
+
+  for (const row of rows) {
+    if (row.thresholdPct) threshold = Number(row.thresholdPct);
+    held += row.classesHeld ?? 0;
+    attended += row.classesAttended ?? 0;
+    const pct = row.pct ?? (row.classesHeld ? ((row.classesAttended ?? 0) / row.classesHeld) * 100 : null);
+    if (pct !== null && pct < (row.thresholdPct ?? threshold)) below++;
+  }
+
+  return {
+    totalHeld: held,
+    totalAttended: attended,
+    overallPct: held > 0 ? Math.round((attended / held) * 10000) / 100 : null,
+    coursesBelowThreshold: below,
+    threshold,
+  };
+}

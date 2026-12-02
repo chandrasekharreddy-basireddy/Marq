@@ -1,5 +1,6 @@
 "use client";
 
+import { AnalyticsPanel } from "@/components/faculty/AnalyticsPanel";
 import { useMemo, useState } from "react";
 import { AlertTriangle, CheckCircle2, Edit3, FileSpreadsheet, GitCompare, MessageSquare, UploadCloud } from "lucide-react";
 import { DEMO_MARKS, DEMO_OFFERINGS, DEMO_RECHECKS, DemoRecheckTicket } from "@/lib/demo/mockData";
@@ -392,6 +393,9 @@ export function FacultyPortal({ demoMode, isTa = false }: FacultyPortalProps) {
           </div>
         )}
       </div>
+
+      {/* Week 6-8: class analytics, consolidated export, blank template */}
+      {selectedOffering && !isTa && <AnalyticsPanel offeringId={selectedOffering} />}
 
       {/* V3 Feature: Faculty Grading Curve & Moderation Studio (Hidden for TAs) */}
       {!isTa && (

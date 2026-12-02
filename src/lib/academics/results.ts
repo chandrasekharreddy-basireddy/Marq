@@ -1,0 +1,303 @@
+import { DEFAULT_CUTOFFS, GradeCutoffs, OFFICIAL_GRADE_POINTS } from "@/lib/academics/curveEngine";
+
+/**
+ * Results engine.
+ *
+ * Everything here is pure: give it the rows a student has published marks for
+ * and it returns course results, semester SGPAs, a CGPA and a degree audit.
+ * No demo numbers, no hardcoded semesters.
+ */
+
+export type AttendanceStatus = "present" | "absent" | "exempt" | "pending";
+export type CourseType = "core" | "lab" | "elective_eta" | "open_elective";
+
+export interface ResultMark {
+  assessmentId: string;
+  assessmentTitle: string;
+  maxMarks: number;
+  weightagePct: number;
+  score: number | null;
+  attendanceStatus: AttendanceStatus;
+}
+
+export interface ResultCourse {
+  offeringId: string;
+  courseCode: string;
+  courseTitle: string;
+  credits: number;
+  courseType: CourseType;
+  schoolCode: string;
+  semester: string;
+  sectionLabel: string;
+  marks: ResultMark[];
+  cutoffs?: GradeCutoffs;
+}
+
+export interface GradeTarget {
+  letter: string;
+  /** Average % needed on the work that is still ungraded. null = impossible. */
+  neededPct: number | null;
+}
+
+export interface CourseResult {
+  offeringId: string;
+  courseCode: string;
+  courseTitle: string;
+  credits: number;
+  courseType: CourseType;
+  semester: string;
+  sectionLabel: string;
+  /** % earned across the whole course, treating ungraded work as zero. */
+  pct: number | null;
+  /** % earned on the work that has actually been graded. */
+  completedPct: number | null;
+  grade: string | null;
+  gradePoints: number | null;
+  completedWeight: number;
+  remainingWeight: number;
+  isComplete: boolean;
+  gradedAssessments: number;
+  totalAssessments: number;
+  targets: GradeTarget[];
+  marks: ResultMark[];
+}
+
+const TARGET_GRADES = ["O", "A+", "A", "B+", "B", "C", "P"];
+
+function round2(n: number): number {
+  return Math.round(n * 100) / 100;
+}
+
+function gradeFor(pct: number, cutoffs: GradeCutoffs): string {
+  if (!Number.isFinite(pct)) return "F";
+  if (pct >= cutoffs.O) return "O";
+  if (pct >= cutoffs["A+"]) return "A+";
+  if (pct >= cutoffs.A) return "A";
+  if (pct >= cutoffs["B+"]) return "B+";
+  if (pct >= cutoffs.B) return "B";
+  if (pct >= cutoffs.C) return "C";
+  if (pct >= cutoffs.P) return "P";
+  return "F";
+}
+
+/**
+ * Weight of one assessment. A weightage of 0 means the faculty never set one,
+ * so fall back to the raw maximum marks — this keeps the percentage meaningful
+ * for sheets uploaded straight from Excel.
+ */
+function weightOf(mark: ResultMark, allZeroWeights: boolean): number {
+  if (!allZeroWeights && mark.weightagePct > 0) return mark.weightagePct;
+  return mark.maxMarks > 0 ? mark.maxMarks : 1;
+}
+
+export function computeCourseResult(course: ResultCourse): CourseResult {
+  const cutoffs = course.cutoffs ?? DEFAULT_CUTOFFS;
+  const allZeroWeights = course.marks.every((m) => !m.weightagePct || m.weightagePct <= 0);
+
+  let totalWeight = 0;
+  let completedWeight = 0;
+  let earned = 0;
+  let graded = 0;
+
+  for (const mark of course.marks) {
+    // EXEMPT work is not graded and must not count against the student.
+    if (mark.attendanceStatus === "exempt") continue;
+    const weight = weightOf(mark, allZeroWeights);
+    totalWeight += weight;
+
+    const isGraded =
+      mark.attendanceStatus === "absent" ||
+      (mark.attendanceStatus === "present" && typeof mark.score === "number");
+    if (!isGraded) continue;
+
+    graded++;
+    completedWeight += weight;
+    if (mark.attendanceStatus === "absent") continue; // scores 0
+
+    const max = mark.maxMarks > 0 ? mark.maxMarks : 100;
+    earned += weight * (Math.max(0, Math.min(mark.score as number, max)) / max);
+  }
+
+  const remainingWeight = Math.max(0, totalWeight - completedWeight);
+  const pct = totalWeight > 0 ? round2((earned / totalWeight) * 100) : null;
+  const completedPct = completedWeight > 0 ? round2((earned / completedWeight) * 100) : null;
+  const isComplete = totalWeight > 0 && remainingWeight <= 0.0001;
+
+  const grade = pct === null ? null : gradeFor(pct, cutoffs);
+
+  const targets: GradeTarget[] = TARGET_GRADES.map((letter) => {
+    const cutoff = (cutoffs as unknown as Record<string, number>)[letter];
+    if (typeof cutoff !== "number") return { letter, neededPct: null };
+    if (remainingWeight <= 0) {
+      return { letter, neededPct: pct !== null && pct >= cutoff ? 0 : null };
+    }
+    const needed = ((cutoff / 100) * totalWeight - earned) / remainingWeight;
+    const neededPct = needed <= 0 ? 0 : needed > 1 ? null : round2(needed * 100);
+    return { letter, neededPct };
+  });
+
+  return {
+    offeringId: course.offeringId,
+    courseCode: course.courseCode,
+    courseTitle: course.courseTitle,
+    credits: course.credits,
+    courseType: course.courseType,
+    semester: course.semester,
+    sectionLabel: course.sectionLabel,
+    pct,
+    completedPct,
+    grade,
+    gradePoints: grade ? OFFICIAL_GRADE_POINTS[grade] ?? null : null,
+    completedWeight: round2(completedWeight),
+    remainingWeight: round2(remainingWeight),
+    isComplete,
+    gradedAssessments: graded,
+    totalAssessments: course.marks.length,
+    targets,
+    marks: course.marks,
+  };
+}
+
+export interface SemesterResult {
+  semester: string;
+  sgpa: number | null;
+  provisionalSgpa: number | null;
+  creditsEarned: number;
+  creditsInProgress: number;
+  completedCourses: number;
+  courses: CourseResult[];
+}
+
+export function computeSemesterResults(courses: ResultCourse[]): SemesterResult[] {
+  const bySemester = new Map<string, ResultCourse[]>();
+  for (const c of courses) {
+    const list = bySemester.get(c.semester) ?? [];
+    list.push(c);
+    bySemester.set(c.semester, list);
+  }
+
+  const out: SemesterResult[] = [];
+  for (const [semester, list] of bySemester) {
+    const results = list.map(computeCourseResult);
+    const complete = results.filter((r) => r.isComplete && r.gradePoints !== null && r.credits > 0);
+    const anyGraded = results.filter((r) => r.gradedAssessments > 0 && r.gradePoints !== null && r.credits > 0);
+
+    const weighted = (rows: CourseResult[]) => {
+      const credits = rows.reduce((s, r) => s + r.credits, 0);
+      if (credits <= 0) return null;
+      const points = rows.reduce((s, r) => s + (r.gradePoints as number) * r.credits, 0);
+      return round2(points / credits);
+    };
+
+    out.push({
+      semester,
+      sgpa: weighted(complete),
+      provisionalSgpa: weighted(anyGraded),
+      creditsEarned: round2(complete.reduce((s, r) => s + r.credits, 0)),
+      creditsInProgress: round2(
+        results.filter((r) => !r.isComplete).reduce((s, r) => s + r.credits, 0)
+      ),
+      completedCourses: complete.length,
+      courses: results.sort((a, b) => a.courseCode.localeCompare(b.courseCode)),
+    });
+  }
+
+  // Newest semester first, using the trailing year as the sort key.
+  return out.sort((a, b) => semesterOrder(b.semester) - semesterOrder(a.semester));
+}
+
+/** "Fall 2026" -> 2026.5, "Spring 2027" -> 2027.0 — good enough to order terms. */
+function semesterOrder(name: string): number {
+  const year = Number((name.match(/(\d{4})/) || [])[1] || 0);
+  const term = /spring|winter|jan/i.test(name) ? 0 : /summer|may/i.test(name) ? 0.25 : 0.5;
+  return year + term;
+}
+
+export interface DegreeAuditBucket {
+  key: "core" | "lab" | "elective_eta" | "minor";
+  label: string;
+  earned: number;
+  inProgress: number;
+  required: number;
+  pct: number;
+}
+
+export interface DegreeAudit {
+  cgpa: number | null;
+  totalCreditsEarned: number;
+  totalCreditsInProgress: number;
+  targetCredits: number;
+  buckets: DegreeAuditBucket[];
+}
+
+export const DEGREE_REQUIREMENTS: Record<DegreeAuditBucket["key"], { label: string; required: number }> = {
+  core: { label: "Major Core", required: 64 },
+  lab: { label: "Laboratory & Studio", required: 16 },
+  elective_eta: { label: "ETA & Liberal Electives", required: 24 },
+  minor: { label: "Interdisciplinary Minor / Open Electives", required: 16 },
+};
+
+function bucketFor(courseType: CourseType): DegreeAuditBucket["key"] {
+  if (courseType === "lab") return "lab";
+  if (courseType === "elective_eta") return "elective_eta";
+  if (courseType === "open_elective") return "minor";
+  return "core";
+}
+
+/**
+ * CGPA is credit-weighted across every course that has a complete grade.
+ * A course still in progress is reported separately and never silently
+ * counted as earned.
+ */
+export function computeDegreeAudit(courses: ResultCourse[]): DegreeAudit {
+  const results = courses.map(computeCourseResult);
+
+  const complete = results.filter((r) => r.isComplete && r.gradePoints !== null && r.credits > 0);
+  const creditsForCgpa = complete.reduce((s, r) => s + r.credits, 0);
+  const cgpa =
+    creditsForCgpa > 0
+      ? round2(
+          complete.reduce((s, r) => s + (r.gradePoints as number) * r.credits, 0) / creditsForCgpa
+        )
+      : null;
+
+  const buckets: DegreeAuditBucket[] = (Object.keys(DEGREE_REQUIREMENTS) as DegreeAuditBucket["key"][]).map(
+    (key) => {
+      const rows = results.filter((r) => bucketFor(r.courseType) === key);
+      const earned = round2(rows.filter((r) => r.isComplete).reduce((s, r) => s + r.credits, 0));
+      const inProgress = round2(rows.filter((r) => !r.isComplete).reduce((s, r) => s + r.credits, 0));
+      const required = DEGREE_REQUIREMENTS[key].required;
+      return {
+        key,
+        label: DEGREE_REQUIREMENTS[key].label,
+        earned,
+        inProgress,
+        required,
+        pct: Math.min(100, Math.round((earned / required) * 100)),
+      };
+    }
+  );
+
+  return {
+    cgpa,
+    totalCreditsEarned: round2(complete.reduce((s, r) => s + r.credits, 0)),
+    totalCreditsInProgress: round2(results.filter((r) => !r.isComplete).reduce((s, r) => s + r.credits, 0)),
+    targetCredits: Object.values(DEGREE_REQUIREMENTS).reduce((s, b) => s + b.required, 0),
+    buckets,
+  };
+}
+
+/** Flattened, semester-by-semester view used by the PDF and the results screen. */
+export interface StudentResults {
+  semesters: SemesterResult[];
+  cgpa: number | null;
+  degreeAudit: DegreeAudit;
+}
+
+export function buildStudentResults(courses: ResultCourse[]): StudentResults {
+  return {
+    semesters: computeSemesterResults(courses),
+    cgpa: computeDegreeAudit(courses).cgpa,
+    degreeAudit: computeDegreeAudit(courses),
+  };
+}

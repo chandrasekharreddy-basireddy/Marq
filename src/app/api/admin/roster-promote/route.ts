@@ -14,8 +14,8 @@ export async function POST(req: NextRequest) {
   let user = null;
   if (!demo) {
     user = await getSessionUser();
-    if (!user || user.role !== "admin") {
-      return NextResponse.json({ error: "Admin access required." }, { status: 403 });
+    if (!user || !["admin", "exam_cell"].includes(user.role)) {
+      return NextResponse.json({ error: "Admin or Exam Cell access required." }, { status: 403 });
     }
   }
 

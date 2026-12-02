@@ -1,0 +1,208 @@
+import { getSupabaseAdmin } from "@/lib/db/supabase";
+import type { ResultCourse, ResultMark } from "@/lib/academics/results";
+import type { CourseType } from "@/lib/academics/results";
+
+type Supabase = ReturnType<typeof getSupabaseAdmin>;
+
+export interface OfferingContext {
+  id: string;
+  semester: string;
+  sectionLabel: string;
+  sectionKind: string;
+  facultyUserId: string | null;
+  course: {
+    id: string;
+    code: string;
+    title: string;
+    schoolCode: string;
+    credits: number;
+    courseType: CourseType;
+  };
+}
+
+export async function loadOffering(supabase: Supabase, offeringId: string): Promise<OfferingContext | null> {
+  const { data } = await supabase
+    .from("course_offerings")
+    .select(
+      "id, semester, section_label, section_kind, faculty_user_id, courses!inner(id, code, title, school_code, credits, course_type)"
+    )
+    .eq("id", offeringId)
+    .maybeSingle();
+
+  if (!data) return null;
+  const row = data as unknown as {
+    id: string;
+    semester: string;
+    section_label: string;
+    section_kind: string;
+    faculty_user_id: string | null;
+    courses: { id: string; code: string; title: string; school_code: string; credits: number; course_type: CourseType };
+  };
+
+  return {
+    id: row.id,
+    semester: row.semester,
+    sectionLabel: row.section_label,
+    sectionKind: row.section_kind,
+    facultyUserId: row.faculty_user_id,
+    course: {
+      id: row.courses.id,
+      code: row.courses.code,
+      title: row.courses.title,
+      schoolCode: row.courses.school_code,
+      credits: Number(row.courses.credits),
+      courseType: row.courses.course_type,
+    },
+  };
+}
+
+export interface RosterStudent {
+  studentId: string;
+  prn: string | null;
+  provisionalNo: string | null;
+  applicationNo: string | null;
+  email: string | null;
+  fullName: string;
+  section: string | null;
+}
+
+export async function loadRoster(supabase: Supabase, offeringId: string): Promise<RosterStudent[]> {
+  const { data } = await supabase
+    .from("enrollments")
+    .select(
+      "students!inner(id, prn, provisional_no, application_no, email, full_name, theory_section, lab_section)"
+    )
+    .eq("offering_id", offeringId);
+
+  return (data ?? [])
+    .map((row) => {
+      const s = (row as unknown as {
+        students: {
+          id: string;
+          prn: string | null;
+          provisional_no: string | null;
+          application_no: string | null;
+          email: string | null;
+          full_name: string;
+          theory_section: string | null;
+          lab_section: string | null;
+        };
+      }).students;
+      return {
+        studentId: s.id,
+        prn: s.prn,
+        provisionalNo: s.provisional_no,
+        applicationNo: s.application_no,
+        email: s.email,
+        fullName: s.full_name,
+        section: s.theory_section || s.lab_section,
+      };
+    })
+    .sort((a, b) => (a.prn || a.fullName).localeCompare(b.prn || b.fullName));
+}
+
+export interface OfferingAssessment {
+  id: string;
+  title: string;
+  maxMarks: number;
+  weightagePct: number;
+  status: "draft" | "published";
+  publishedAt: string | null;
+  recheckClosesAt: string | null;
+}
+
+export interface MarkCell {
+  assessmentId: string;
+  studentId: string;
+  score: number | null;
+  attendanceStatus: ResultMark["attendanceStatus"];
+}
+
+export async function loadAssessments(supabase: Supabase, offeringId: string): Promise<OfferingAssessment[]> {
+  const { data } = await supabase
+    .from("assessments")
+    .select("id, title, max_marks, weightage_pct, status, published_at, recheck_closes_at, created_at")
+    .eq("offering_id", offeringId)
+    .order("created_at");
+
+  return (data ?? []).map((row) => ({
+    id: row.id as string,
+    title: row.title as string,
+    maxMarks: Number(row.max_marks),
+    weightagePct: Number(row.weightage_pct),
+    status: row.status as "draft" | "published",
+    publishedAt: (row.published_at as string) ?? null,
+    recheckClosesAt: (row.recheck_closes_at as string) ?? null,
+  }));
+}
+
+export async function loadMarks(
+  supabase: Supabase,
+  assessmentIds: string[]
+): Promise<MarkCell[]> {
+  if (assessmentIds.length === 0) return [];
+  const out: MarkCell[] = [];
+  const CHUNK = 100;
+  for (let i = 0; i < assessmentIds.length; i += CHUNK) {
+    const { data } = await supabase
+      .from("marks")
+      .select("assessment_id, student_id, score, attendance_status")
+      .in("assessment_id", assessmentIds.slice(i, i + CHUNK));
+    for (const row of data ?? []) {
+      out.push({
+        assessmentId: row.assessment_id as string,
+        studentId: row.student_id as string,
+        score: row.score === null ? null : Number(row.score),
+        attendanceStatus: row.attendance_status as ResultMark["attendanceStatus"],
+      });
+    }
+  }
+  return out;
+}
+
+/** Builds the per-student ResultCourse that the results engine expects. */
+export function buildResultCourses(
+  offering: OfferingContext,
+  students: RosterStudent[],
+  assessments: OfferingAssessment[],
+  marks: MarkCell[],
+  options: { publishedOnly: boolean }
+): Array<{ student: RosterStudent; course: ResultCourse }> {
+  const included = options.publishedOnly ? assessments.filter((a) => a.status === "published") : assessments;
+  const byStudent = new Map<string, MarkCell[]>();
+  for (const mark of marks) {
+    const list = byStudent.get(mark.studentId) ?? [];
+    list.push(mark);
+    byStudent.set(mark.studentId, list);
+  }
+
+  return students.map((student) => {
+    const own = byStudent.get(student.studentId) ?? [];
+    const resultMarks: ResultMark[] = included.map((assessment) => {
+      const cell = own.find((m) => m.assessmentId === assessment.id);
+      return {
+        assessmentId: assessment.id,
+        assessmentTitle: assessment.title,
+        maxMarks: assessment.maxMarks,
+        weightagePct: assessment.weightagePct,
+        score: cell?.score ?? null,
+        attendanceStatus: cell?.attendanceStatus ?? "pending",
+      };
+    });
+
+    return {
+      student,
+      course: {
+        offeringId: offering.id,
+        courseCode: offering.course.code,
+        courseTitle: offering.course.title,
+        credits: offering.course.credits,
+        courseType: offering.course.courseType,
+        schoolCode: offering.course.schoolCode,
+        semester: offering.semester,
+        sectionLabel: offering.sectionLabel,
+        marks: resultMarks,
+      },
+    };
+  });
+}

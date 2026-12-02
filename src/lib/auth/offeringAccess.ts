@@ -1,0 +1,75 @@
+import { getSupabaseAdmin } from "@/lib/db/supabase";
+import type { Role } from "@/lib/auth/permissions";
+
+/**
+ * One place that answers "may this user teach this offering?".
+ *
+ * The owning instructor lives on course_offerings.faculty_user_id; co-teachers
+ * live in offering_faculty. Both grant the same rights, so every route that
+ * used to compare against faculty_user_id now asks this helper instead.
+ */
+export interface OfferingAccess {
+  allowed: boolean;
+  isOwner: boolean;
+  role: Role;
+}
+
+export async function resolveOfferingAccess(
+  userId: string,
+  role: Role,
+  offering: { id: string; faculty_user_id: string | null }
+): Promise<OfferingAccess> {
+  if (role === "admin" || role === "exam_cell" || role === "hod") {
+    return { allowed: true, isOwner: false, role };
+  }
+  if (role !== "faculty" && role !== "ta") {
+    return { allowed: false, isOwner: false, role };
+  }
+  if (offering.faculty_user_id === userId) {
+    return { allowed: true, isOwner: true, role };
+  }
+
+  const supabase = getSupabaseAdmin();
+  const { data } = await supabase
+    .from("offering_faculty")
+    .select("id, role_in_offering")
+    .eq("offering_id", offering.id)
+    .eq("user_id", userId)
+    .maybeSingle();
+
+  if (data) return { allowed: true, isOwner: false, role };
+
+  if (role === "ta") {
+    const { data: taAssign } = await supabase
+      .from("offering_tas")
+      .select("id")
+      .eq("offering_id", offering.id)
+      .eq("ta_user_id", userId)
+      .maybeSingle();
+    if (taAssign) return { allowed: true, isOwner: false, role };
+  }
+
+  return { allowed: false, isOwner: false, role };
+}
+
+/** Every offering id a teaching user is attached to (owner, co-teacher or TA). */
+export async function offeringIdsForUser(userId: string, role: Role): Promise<string[] | null> {
+  if (role !== "faculty" && role !== "ta") return null;
+
+  const supabase = getSupabaseAdmin();
+  const [owned, coTaught, taRows] = await Promise.all([
+    supabase.from("course_offerings").select("id").eq("faculty_user_id", userId),
+    supabase.from("offering_faculty").select("offering_id").eq("user_id", userId),
+    role === "ta"
+      ? supabase.from("offering_tas").select("offering_id").eq("ta_user_id", userId)
+      : Promise.resolve({ data: [] as Array<{ offering_id: string }> }),
+  ]);
+
+  const ids = new Set<string>();
+  for (const row of owned.data ?? []) ids.add((row as { id: string }).id);
+  for (const row of coTaught.data ?? []) ids.add((row as { offering_id: string }).offering_id);
+  for (const row of (taRows as { data?: Array<{ offering_id: string }> }).data ?? []) {
+    ids.add(row.offering_id);
+  }
+  return Array.from(ids);
+}

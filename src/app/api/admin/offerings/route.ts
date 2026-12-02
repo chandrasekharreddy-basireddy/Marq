@@ -1,0 +1,136 @@
+import { NextRequest, NextResponse } from "next/server";
+import { z } from "zod";
+import { getSupabaseAdmin } from "@/lib/db/supabase";
+import { requireRoles, jsonError } from "@/lib/auth/guard";
+
+const offeringSchema = z.object({
+  courseId: z.string().uuid(),
+  semester: z.string().trim().min(3).max(40),
+  sectionLabel: z.string().trim().min(1).max(40),
+  sectionKind: z.enum(["theory", "lab", "elective"]),
+  facultyEmail: z.string().trim().email().optional(),
+  isCrossSchool: z.boolean().optional(),
+});
+
+/**
+ * GET /api/admin/offerings — every offering with its course, instructors and
+ * head counts. A HOD only sees offerings in their own school.
+ */
+export async function GET(req: NextRequest) {
+  const guard = await requireRoles(req, ["admin", "hod", "exam_cell"]);
+  if (guard instanceof NextResponse) return guard;
+  const user = guard;
+
+  const supabase = getSupabaseAdmin();
+  const schoolFilter = user.role === "hod" ? user.schoolCode : null;
+
+  let query = supabase
+    .from("course_offerings")
+    .select(
+      "id, semester, section_label, section_kind, is_cross_school, faculty_user_id, created_at, courses!inner(id, code, title, school_code, credits, course_type), faculty:users!faculty_user_id(id, email, full_name)"
+    )
+    .order("semester", { ascending: false });
+
+  if (schoolFilter) query = query.eq("courses.school_code", schoolFilter);
+
+  const [{ data: offerings, error }, { data: enrolments }, { data: assessments }] = await Promise.all([
+    query,
+    supabase.from("enrollments").select("offering_id"),
+    supabase.from("assessments").select("offering_id, status"),
+  ]);
+
+  if (error) return jsonError("Could not load offerings.", 500);
+
+  const enrolmentCount = new Map<string, number>();
+  for (const row of enrolments ?? []) {
+    const id = (row as { offering_id: string }).offering_id;
+    enrolmentCount.set(id, (enrolmentCount.get(id) ?? 0) + 1);
+  }
+  const publishedCount = new Map<string, number>();
+  for (const row of assessments ?? []) {
+    const r = row as { offering_id: string; status: string };
+    if (r.status === "published") publishedCount.set(r.offering_id, (publishedCount.get(r.offering_id) ?? 0) + 1);
+  }
+
+  return NextResponse.json({
+    offerings: (offerings ?? []).map((row) => {
+      const r = row as unknown as {
+        id: string;
+        semester: string;
+        section_label: string;
+        section_kind: string;
+        is_cross_school: boolean;
+        faculty_user_id: string | null;
+        courses: { id: string; code: string; title: string; school_code: string; credits: number; course_type: string };
+        faculty: { id: string; email: string; full_name: string } | null;
+      };
+      return {
+        id: r.id,
+        semester: r.semester,
+        sectionLabel: r.section_label,
+        sectionKind: r.section_kind,
+        isCrossSchool: r.is_cross_school,
+        course: r.courses,
+        faculty: r.faculty,
+        studentCount: enrolmentCount.get(r.id) ?? 0,
+        publishedAssessments: publishedCount.get(r.id) ?? 0,
+      };
+    }),
+  });
+}
+
+/** POST /api/admin/offerings — create an offering and its owning instructor. */
+export async function POST(req: NextRequest) {
+  const guard = await requireRoles(req, ["admin", "exam_cell"]);
+  if (guard instanceof NextResponse) return guard;
+
+  const body = await req.json().catch(() => null);
+  const parsed = offeringSchema.safeParse(body);
+  if (!parsed.success) return jsonError(parsed.error.issues[0]?.message || "Invalid offering details.");
+
+  const supabase = getSupabaseAdmin();
+
+  let facultyUserId: string | null = null;
+  if (parsed.data.facultyEmail) {
+    const email = parsed.data.facultyEmail.toLowerCase();
+    const { data: facultyUser } = await supabase
+      .from("users")
+      .select("id, role, is_active")
+      .eq("email", email)
+      .maybeSingle();
+    if (!facultyUser) {
+      return jsonError(`No account exists for ${email} yet. They must sign up first.`);
+    }
+    if (!["faculty", "admin", "hod"].includes(facultyUser.role as string)) {
+      return jsonError(`${email} is not a faculty account.`);
+    }
+    facultyUserId = facultyUser.id as string;
+  }
+
+  const { data, error } = await supabase
+    .from("course_offerings")
+    .insert({
+      course_id: parsed.data.courseId,
+      semester: parsed.data.semester,
+      section_label: parsed.data.sectionLabel,
+      section_kind: parsed.data.sectionKind,
+      faculty_user_id: facultyUserId,
+      is_cross_school: parsed.data.isCrossSchool ?? false,
+    })
+    .select("id")
+    .single();
+
+  if (error) {
+    if (error.code === "23505") return jsonError("That course already has this section in this semester.", 409);
+    return jsonError(`Could not create offering: ${error.message}`, 500);
+  }
+
+  if (facultyUserId) {
+    await supabase
+      .from("offering_faculty")
+      .insert({ offering_id: data.id, user_id: facultyUserId, role_in_offering: "owner" })
+      .then(() => undefined, () => undefined);
+  }
+
+  return NextResponse.json({ ok: true, offeringId: data.id }, { status: 201 });
+}

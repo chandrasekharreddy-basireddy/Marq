@@ -2,6 +2,9 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { getClientIp, getSessionUser, logSecurityEvent, verifyCsrfOrigin } from "@/lib/auth/session";
 import { getSupabaseAdmin, isDemoMode } from "@/lib/db/supabase";
+import { resolveOfferingAccess } from "@/lib/auth/offeringAccess";
+import { notifyUsers } from "@/lib/notify";
+import { recheckUpdateEmail } from "@/lib/notify/email";
 
 const resolveSchema = z.object({
   ticketId: z.string().uuid(),
@@ -38,7 +41,7 @@ export async function POST(req: NextRequest) {
   const supabase = getSupabaseAdmin();
   const { data: ticket } = await supabase
     .from("recheck_tickets")
-    .select("id, mark_id, marks!inner(id, score, assessments!inner(id, max_marks, course_offerings!inner(faculty_user_id, semester)))")
+    .select("id, mark_id, student_id, marks!inner(id, score, assessments!inner(id, title, max_marks, course_offerings!inner(id, faculty_user_id, semester, courses!inner(code, title))))")
     .eq("id", parsed.data.ticketId)
     .maybeSingle();
 
@@ -52,7 +55,17 @@ export async function POST(req: NextRequest) {
     assessments: { id: string; max_marks: number; course_offerings: { faculty_user_id: string | null; semester: string } };
   };
 
-  if (user.role === "faculty" && markObj.assessments.course_offerings.faculty_user_id !== user.id) {
+  const offeringRef = markObj.assessments.course_offerings as unknown as {
+    id: string;
+    faculty_user_id: string | null;
+    semester: string;
+    courses: { code: string; title: string };
+  };
+  const access = await resolveOfferingAccess(user.id, user.role as never, {
+    id: offeringRef.id,
+    faculty_user_id: offeringRef.faculty_user_id,
+  });
+  if (!access.allowed) {
     return NextResponse.json({ error: "You are not assigned to this offering." }, { status: 403 });
   }
 
@@ -60,7 +73,7 @@ export async function POST(req: NextRequest) {
   const { data: sem } = await supabase
     .from("semesters")
     .select("is_locked")
-    .eq("name", markObj.assessments.course_offerings.semester)
+    .eq("name", offeringRef.semester.trim())
     .maybeSingle();
   if (sem?.is_locked) {
     return NextResponse.json({ error: "This semester is frozen and archived. Marks cannot be modified." }, { status: 423 });
@@ -91,6 +104,46 @@ export async function POST(req: NextRequest) {
       updated_at: new Date().toISOString(),
     })
     .eq("id", ticket.id);
+
+  // Timeline entry + a notification the student will actually see.
+  await supabase.from("recheck_events").insert({
+    ticket_id: ticket.id,
+    actor_user_id: user.id,
+    event: parsed.data.status,
+    note: parsed.data.facultyResponse?.slice(0, 500) ?? null,
+  });
+
+  try {
+    const { data: studentRow } = await supabase
+      .from("students")
+      .select("user_id, full_name, email")
+      .eq("id", (ticket as { student_id: string }).student_id)
+      .maybeSingle();
+
+    if (studentRow?.user_id) {
+      const assessmentTitle = (markObj.assessments as unknown as { title: string }).title;
+      const outcome = parsed.data.status.replace(/_/g, " ");
+      await notifyUsers({
+        userIds: [studentRow.user_id as string],
+        kind: "recheck_update",
+        title: `Recheck ${outcome}`,
+        body: `${assessmentTitle}: your recheck was ${outcome}.`,
+        link: "/",
+        email: () =>
+          recheckUpdateEmail({
+            name: (studentRow.full_name as string) || "Student",
+            courseTitle: offeringRef.courses.title,
+            assessmentTitle,
+            outcome,
+            previousScore,
+            updatedScore,
+            appUrl: process.env.APP_URL || "http://localhost:3000",
+          }),
+      });
+    }
+  } catch {
+    // Notification failures must not fail the resolution.
+  }
 
   await logSecurityEvent(user.id, "RECHECK_RESOLVED", ticket.id, getClientIp(req), {
     status: parsed.data.status,

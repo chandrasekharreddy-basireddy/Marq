@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { getClientIp, getSessionUser, logSecurityEvent, verifyCsrfOrigin } from "@/lib/auth/session";
 import { getSupabaseAdmin, isDemoMode } from "@/lib/db/supabase";
+import { resolveOfferingAccess } from "@/lib/auth/offeringAccess";
 
 const quickEditSchema = z.object({
   markId: z.string().uuid(),
@@ -39,7 +40,7 @@ export async function POST(req: NextRequest) {
   const supabase = getSupabaseAdmin();
   const { data: markRow } = await supabase
     .from("marks")
-    .select("id, score, assessments!inner(max_marks, course_offerings!inner(faculty_user_id, semester))")
+    .select("id, score, assessments!inner(max_marks, course_offerings!inner(id, faculty_user_id, semester))")
     .eq("id", parsed.data.markId)
     .maybeSingle();
 
@@ -49,17 +50,21 @@ export async function POST(req: NextRequest) {
 
   const assess = markRow.assessments as unknown as {
     max_marks: number;
-    course_offerings: { faculty_user_id: string | null; semester: string };
+    course_offerings: { id: string; faculty_user_id: string | null; semester: string };
   };
 
-  if (user.role === "faculty" && assess.course_offerings.faculty_user_id !== user.id) {
+  const access = await resolveOfferingAccess(user.id, user.role as never, {
+    id: assess.course_offerings.id,
+    faculty_user_id: assess.course_offerings.faculty_user_id,
+  });
+  if (!access.allowed) {
     return NextResponse.json({ error: "You are not assigned to this course offering." }, { status: 403 });
   }
 
   const { data: sem } = await supabase
     .from("semesters")
     .select("is_locked")
-    .eq("name", assess.course_offerings.semester)
+    .eq("name", assess.course_offerings.semester.trim())
     .maybeSingle();
   if (sem?.is_locked) {
     return NextResponse.json({ error: "Semester is frozen. Unlock it in Admin Console before editing." }, { status: 423 });

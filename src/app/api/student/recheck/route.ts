@@ -52,7 +52,7 @@ export async function POST(req: NextRequest) {
   // SECURITY (IDOR + Draft Prevention): Verify mark belongs to THIS student AND is published
   const { data: markRow } = await supabase
     .from("marks")
-    .select("id, assessments!inner(status, course_offerings!inner(semester))")
+    .select("id, assessments!inner(status, recheck_closes_at, course_offerings!inner(semester))")
     .eq("id", parsed.data.markId)
     .eq("student_id", student.id)
     .eq("assessments.status", "published")
@@ -61,10 +61,25 @@ export async function POST(req: NextRequest) {
   if (!markRow) {
     return NextResponse.json({ error: "Published mark record not found." }, { status: 404 });
   }
-  const semName = (markRow.assessments as unknown as { course_offerings: { semester: string } }).course_offerings.semester;
+  const markAssessment = markRow.assessments as unknown as {
+    recheck_closes_at: string | null;
+    course_offerings: { semester: string };
+  };
+  const semName = markAssessment.course_offerings.semester;
   const { data: semRow } = await supabase.from("semesters").select("is_locked").eq("name", semName.trim()).maybeSingle();
   if (semRow?.is_locked) {
     return NextResponse.json({ error: `Semester '${semName}' is frozen. Recheck requests are closed.` }, { status: 423 });
+  }
+
+  // The recheck window closes a fixed number of days after publication.
+  if (markAssessment.recheck_closes_at && new Date(markAssessment.recheck_closes_at).getTime() < Date.now()) {
+    return NextResponse.json(
+      {
+        error: `The recheck window for this assessment closed on ${new Date(markAssessment.recheck_closes_at).toLocaleDateString("en-GB")}.`,
+        closesAt: markAssessment.recheck_closes_at,
+      },
+      { status: 410 }
+    );
   }
 
   const { data: ticket, error } = await supabase
@@ -81,6 +96,13 @@ export async function POST(req: NextRequest) {
   if (error) {
     return NextResponse.json({ error: "Failed to submit recheck request." }, { status: 500 });
   }
+
+  await supabase.from("recheck_events").insert({
+    ticket_id: ticket.id,
+    actor_user_id: user.id,
+    event: "submitted",
+    note: parsed.data.reason.slice(0, 500),
+  });
 
   await logSecurityEvent(user.id, "RECHECK_SUBMITTED", ticket.id, getClientIp(req));
   return NextResponse.json({ ok: true, ticket }, { status: 201 });

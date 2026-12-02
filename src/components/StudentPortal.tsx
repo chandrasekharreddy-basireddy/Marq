@@ -5,7 +5,7 @@ import { AlertCircle, Bell, Calculator, CheckCircle2, FileText, MessageSquarePlu
 import { DEMO_MARKS, DEMO_RECHECKS, DEMO_USERS, DemoAssessmentMark, DemoRecheckTicket } from "@/lib/demo/mockData";
 import { loadOfflineMarks, saveOfflineMarks } from "@/lib/pwa/offlineMarks";
 import { computeAnonymousClassStats, computeSgpa, simulateCourseGrade } from "@/lib/academics/gradeSimulator";
-import { computeDegreeAudit } from "@/lib/academics/creditAudit";
+import { ResultsPanel } from "@/components/student/ResultsPanel";
 import { GpaCalculator } from "@/components/GpaCalculator";
 
 interface StudentPortalProps {
@@ -14,6 +14,16 @@ interface StudentPortalProps {
 }
 
 type StudentTab = "ledger" | "gpa" | "whatif" | "rechecks";
+
+function urlBase64ToUint8Array(base64String: string): Uint8Array<ArrayBuffer> {
+  const padding = "=".repeat((4 - (base64String.length % 4)) % 4);
+  const base64 = (base64String + padding).replace(/-/g, "+").replace(/_/g, "/");
+  const raw = window.atob(base64);
+  const buffer = new ArrayBuffer(raw.length);
+  const output = new Uint8Array(buffer);
+  for (let i = 0; i < raw.length; i++) output[i] = raw.charCodeAt(i);
+  return output;
+}
 
 const DEMO_CLASS_DISTRIBUTIONS: Record<string, number[]> = {
   "a-1": [12, 14, 15.5, 16, 17, 18.5, 19, 19.5, 20],
@@ -39,14 +49,32 @@ export function StudentPortal({ demoMode, userId }: StudentPortalProps) {
     ETA102: 76,
   });
 
-  const degreeAudit = useMemo(
-    () =>
-      computeDegreeAudit([
-        { semester: "Fall 2025", sgpa: 8.67, creditsEarned: 18, breakdown: { core: 12, lab: 2, elective_eta: 4, minor: 0 } },
-        { semester: "Spring 2026", sgpa: 9.83, creditsEarned: 24, breakdown: { core: 14, lab: 2, elective_eta: 6, minor: 2 } },
-      ]),
-    []
-  );
+  // Real numbers only: the CGPA and class distributions come from the database.
+  const [cgpa, setCgpa] = useState<number | null>(null);
+  const [classStats, setClassStats] = useState<Record<string, ReturnType<typeof computeAnonymousClassStats>>>({});
+
+  useEffect(() => {
+    if (demoMode) {
+      setCgpa(8.67);
+      return;
+    }
+    let active = true;
+    fetch("/api/student/summary", { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (active && d) setCgpa(typeof d.cgpa === "number" ? d.cgpa : null);
+      })
+      .catch(() => undefined);
+    fetch("/api/student/class-stats", { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (active && d?.stats) setClassStats(d.stats);
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [demoMode]);
 
   useEffect(() => {
     let active = true;
@@ -174,8 +202,38 @@ export function StudentPortal({ demoMode, userId }: StudentPortalProps) {
       setPushState("unsupported");
       return;
     }
+    if (!("serviceWorker" in navigator)) {
+      setPushState("unsupported");
+      return;
+    }
     const perm = await Notification.requestPermission();
-    if (perm === "granted") setPushState("enabled");
+    if (perm !== "granted") {
+      setPushState("unsupported");
+      return;
+    }
+    try {
+      const keyRes = await fetch("/api/push/public-key", { cache: "no-store" });
+      const keyData = (await keyRes.json()) as { key: string | null; configured: boolean };
+      if (!keyData.configured || !keyData.key) {
+        // The server has no VAPID keys, so push cannot work. Say so instead of pretending.
+        setPushState("unsupported");
+        return;
+      }
+      const registration = await navigator.serviceWorker.ready;
+      const subscription = await registration.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: urlBase64ToUint8Array(keyData.key),
+      });
+      const json = subscription.toJSON();
+      const res = await fetch("/api/push/subscribe", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ endpoint: json.endpoint, keys: json.keys }),
+      });
+      setPushState(res.ok ? "enabled" : "unsupported");
+    } catch {
+      setPushState("unsupported");
+    }
   };
 
   const submitRecheck = async (e: React.FormEvent) => {
@@ -251,6 +309,7 @@ export function StudentPortal({ demoMode, userId }: StudentPortalProps) {
 
       {activeTab === "ledger" && (
         <div className="space-y-4">
+          <ResultsPanel demoMode={demoMode} />
           <div className="rounded-xl bg-navy-deep p-5 text-white shadow-sm">
             <p className="font-mono text-[10.5px] font-semibold uppercase tracking-[0.15em] text-academic-soft/80">
               3-Stage Identity · Batch 2029
@@ -306,7 +365,7 @@ export function StudentPortal({ demoMode, userId }: StudentPortalProps) {
             </div>
             <div className="editorial-card p-3.5">
               <p className="text-[10.5px] uppercase tracking-wider text-ink-muted">CGPA</p>
-              <p className="mt-1 font-serif text-3xl font-bold tabular-nums">{degreeAudit.cgpa}</p>
+              <p className="mt-1 font-serif text-3xl font-bold tabular-nums">{cgpa === null ? "—" : cgpa}</p>
             </div>
             <div className="editorial-card p-3.5">
               <p className="text-[10.5px] uppercase tracking-wider text-ink-muted">Rechecks</p>
@@ -326,7 +385,7 @@ export function StudentPortal({ demoMode, userId }: StudentPortalProps) {
               {marks.map((m) => {
                 const stats = demoMode
                   ? computeAnonymousClassStats(DEMO_CLASS_DISTRIBUTIONS[m.assessmentId] || [], m.score)
-                  : null;
+                  : classStats[m.assessmentId] ?? null;
                 return (
                   <div key={m.markId} className="rounded-xl border border-line bg-paper p-3.5">
                     <div className="flex items-start justify-between gap-3">
@@ -428,22 +487,6 @@ export function StudentPortal({ demoMode, userId }: StudentPortalProps) {
             </div>
           </div>
 
-          <div className="editorial-card p-4 sm:p-5">
-            <h3 className="font-serif text-lg font-semibold">Degree Credit Audit ({degreeAudit.totalCreditsEarned} / {degreeAudit.targetCredits} cr)</h3>
-            <div className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-              {degreeAudit.buckets.map((b) => (
-                <div key={b.key} className="rounded-xl border border-line bg-paper p-3.5">
-                  <div className="flex justify-between text-xs font-semibold">
-                    <span>{b.label}</span>
-                    <span className="font-mono text-ink-muted">{b.earned}/{b.required}</span>
-                  </div>
-                  <div className="mt-2 h-2 overflow-hidden rounded-full bg-line">
-                    <div className="h-full rounded-full bg-ink" style={{ width: `${b.pct}%` }} />
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
         </div>
       )}
 

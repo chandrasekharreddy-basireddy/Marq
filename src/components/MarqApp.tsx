@@ -16,6 +16,7 @@ import { FacultyPortal } from "@/components/FacultyPortal";
 import { AdminPortal } from "@/components/AdminPortal";
 import { PwaManager } from "@/components/PwaManager";
 import { DEMO_USERS } from "@/lib/demo/mockData";
+import { NotificationBell } from "@/components/NotificationBell";
 import { clearAllOfflineMarks } from "@/lib/pwa/offlineMarks";
 
 type Role = "student" | "ta" | "faculty" | "admin";
@@ -251,7 +252,7 @@ export function MarqApp() {
               )}
 
               <span className="hidden h-8 w-8 items-center justify-center rounded-lg border border-line text-ink-muted lg:inline-flex">
-                <Bell className="h-4 w-4" />
+                <NotificationBell demoMode={demoMode} />
               </span>
             </div>
           </div>

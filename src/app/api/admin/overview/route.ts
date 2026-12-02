@@ -15,8 +15,8 @@ export async function GET() {
   }
 
   const user = await getSessionUser();
-  if (!user || user.role !== "admin") {
-    return NextResponse.json({ error: "Admin access required." }, { status: 403 });
+  if (!user || !["admin", "hod", "exam_cell"].includes(user.role)) {
+    return NextResponse.json({ error: "Oversight access required." }, { status: 403 });
   }
 
   const supabase = getSupabaseAdmin();

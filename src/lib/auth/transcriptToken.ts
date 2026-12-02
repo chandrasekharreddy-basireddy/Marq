@@ -8,6 +8,10 @@ export interface TranscriptPayload {
   publishedCount: number;
   weightedAvgPct: number;
   issuedAt: string;
+  /** Optional: set on PDF transcripts and grade cards. */
+  cgpa?: number | null;
+  kind?: "transcript" | "gradecard";
+  creditsEarned?: number;
 }
 
 function getSigningSecret(): string {

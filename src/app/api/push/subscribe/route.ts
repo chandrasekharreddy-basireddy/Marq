@@ -47,6 +47,18 @@ export async function POST(req: NextRequest) {
   }
 
   const supabase = getSupabaseAdmin();
+
+  // An endpoint belongs to the device that registered it. Refuse to reassign
+  // one that already belongs to a different account.
+  const { data: existing } = await supabase
+    .from("push_subscriptions")
+    .select("user_id")
+    .eq("endpoint", parsed.data.endpoint)
+    .maybeSingle();
+  if (existing && existing.user_id !== user.id) {
+    return NextResponse.json({ error: "This device is already registered to another account." }, { status: 409 });
+  }
+
   const { error } = await supabase.from("push_subscriptions").upsert(
     {
       user_id: user.id,

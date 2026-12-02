@@ -36,6 +36,15 @@ export function StudentPortal({ demoMode, userId }: StudentPortalProps) {
   const [studentProfile, setStudentProfile] = useState<typeof DEMO_USERS.student | null>(
     demoMode ? DEMO_USERS.student : null
   );
+  // The page must never sit on a skeleton because an optional field is missing.
+  const [profileState, setProfileState] = useState<"loading" | "ready" | "missing" | "error">(
+    demoMode ? "ready" : "loading"
+  );
+  const [profileError, setProfileError] = useState<string | null>(null);
+  const [reloadKey, setReloadKey] = useState(0);
+  const [claimPrn, setClaimPrn] = useState("");
+  const [claimSaving, setClaimSaving] = useState(false);
+  const [claimError, setClaimError] = useState<string | null>(null);
   const [marks, setMarks] = useState<DemoAssessmentMark[]>([]);
   const [rechecks, setRechecks] = useState<DemoRecheckTicket[]>([]);
   const [offlineBanner, setOfflineBanner] = useState<string | null>(null);
@@ -91,9 +100,15 @@ export function StudentPortal({ demoMode, userId }: StudentPortalProps) {
 
       try {
         const res = await fetch("/api/student/marks", { cache: "no-store" });
-        if (!res.ok) throw new Error("Network error");
-        const data = await res.json();
+        const data = await res.json().catch(() => ({}));
         if (!active) return;
+        if (!res.ok) {
+          setProfileState("error");
+          setProfileError(
+            (data as { error?: string }).error || "The portal could not load your marks."
+          );
+          return;
+        }
         const normalized: DemoAssessmentMark[] = (data.marks || []).map((row: Record<string, unknown>) => {
           const assess = (row.assessments || {}) as Record<string, unknown>;
           const off = (assess.course_offerings || {}) as Record<string, unknown>;
@@ -118,6 +133,8 @@ export function StudentPortal({ demoMode, userId }: StudentPortalProps) {
           };
         });
         if (data.student) {
+          setProfileState("ready");
+          setProfileError(null);
           setStudentProfile({
             ...DEMO_USERS.student,
             fullName: data.student.full_name || DEMO_USERS.student.fullName,
@@ -128,6 +145,9 @@ export function StudentPortal({ demoMode, userId }: StudentPortalProps) {
             labSection: data.student.lab_section || "—",
             etaGroup: data.student.eta_group || "—",
           });
+        } else {
+          // Signed in, but no students row is linked to this account yet.
+          setProfileState("missing");
         }
         setMarks(normalized);
         setRechecks(data.rechecks || []);
@@ -140,6 +160,10 @@ export function StudentPortal({ demoMode, userId }: StudentPortalProps) {
           setMarks(snap.marks || []);
           setRechecks(snap.rechecks || []);
           setOfflineBanner(`Offline mode — synced ${new Date(cached.syncedAt).toLocaleString()}`);
+          setProfileState("ready");
+        } else if (active) {
+          setProfileState("error");
+          setProfileError("Could not reach the portal. Check your connection and try again.");
         }
       }
     }
@@ -147,7 +171,7 @@ export function StudentPortal({ demoMode, userId }: StudentPortalProps) {
     return () => {
       active = false;
     };
-  }, [demoMode, userId]);
+  }, [demoMode, userId, reloadKey]);
 
   const graded = marks.filter((m) => m.attendanceStatus === "present" && m.score !== null);
   const avgPct =
@@ -192,6 +216,31 @@ export function StudentPortal({ demoMode, userId }: StudentPortalProps) {
     if (res.ok) {
       const data = await res.json();
       setVerifyUrl(data.verifyPath);
+    }
+  };
+
+  // Roster imports often carry only a PRN, so the student links their own row.
+  const claimRecord = async () => {
+    if (!claimPrn.trim()) {
+      setClaimError("Enter your PRN as printed on your ID card.");
+      return;
+    }
+    setClaimSaving(true);
+    setClaimError(null);
+    try {
+      const res = await fetch("/api/student/claim", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ prn: claimPrn.trim() }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error((data as { error?: string }).error || "Could not link your record.");
+      setProfileState("loading");
+      setReloadKey((k) => k + 1);
+    } catch (err) {
+      setClaimError(err instanceof Error ? err.message : "Could not link your record.");
+    } finally {
+      setClaimSaving(false);
     }
   };
 
@@ -274,6 +323,19 @@ export function StudentPortal({ demoMode, userId }: StudentPortalProps) {
     }
   };
 
+  // If nothing has arrived after 12 seconds, stop pretending to load.
+  useEffect(() => {
+    if (profileState !== "loading") return;
+    const timer = setTimeout(() => {
+      setProfileState((prev) => {
+        if (prev !== "loading") return prev;
+        setProfileError("This is taking longer than usual. The portal may be busy.");
+        return "error";
+      });
+    }, 12000);
+    return () => clearTimeout(timer);
+  }, [profileState]);
+
   const TABS: Array<{ id: StudentTab; label: string }> = [
     { id: "ledger", label: "Ledger" },
     { id: "gpa", label: "GPA /100" },
@@ -281,9 +343,8 @@ export function StudentPortal({ demoMode, userId }: StudentPortalProps) {
     { id: "rechecks", label: "Rechecks" },
   ];
 
-  // In production the identity arrives with the first fetch. Until then, show a
-  // skeleton rather than somebody else's name and PRN.
-  if (!studentProfile) {
+  // Bounded: only while the first request is genuinely in flight.
+  if (profileState === "loading") {
     return (
       <div className="space-y-4">
         <div className="editorial-card animate-pulse p-5">
@@ -326,16 +387,71 @@ export function StudentPortal({ demoMode, userId }: StudentPortalProps) {
 
       {activeTab === "ledger" && (
         <div className="space-y-4">
+          {(profileState === "missing" || profileState === "error") && (
+            <div className="editorial-card border-crimson/30 p-4 text-xs">
+              <p className="font-semibold text-crimson">
+                {profileState === "missing"
+                  ? "Your account is not linked to a student record yet"
+                  : "Could not load your ledger"}
+              </p>
+              <p className="mt-1 text-ink-muted">
+                {profileState === "missing"
+                  ? "Marks appear here once the exam cell imports your PRN or your email into the roster. Ask them to add you, then sign in again."
+                  : profileError ?? "Something went wrong while loading your marks."}
+              </p>
+              {profileState === "missing" ? (
+                <div className="mt-3 flex flex-wrap items-center gap-2">
+                  <input
+                    type="text"
+                    value={claimPrn}
+                    onChange={(e) => {
+                      setClaimPrn(e.target.value);
+                      setClaimError(null);
+                    }}
+                    placeholder="Your PRN, e.g. 250200300"
+                    className="w-52 rounded-md border border-line bg-surface px-2.5 py-1.5 font-mono text-xs text-ink"
+                  />
+                  <button
+                    type="button"
+                    onClick={claimRecord}
+                    disabled={claimSaving}
+                    className="rounded-md bg-ink px-2.5 py-1.5 font-semibold text-paper disabled:opacity-60"
+                  >
+                    {claimSaving ? "Linking…" : "Link my record"}
+                  </button>
+                  {claimError && <span className="text-crimson">{claimError}</span>}
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setProfileState("loading");
+                    setProfileError(null);
+                    setReloadKey((k) => k + 1);
+                  }}
+                  className="mt-2 rounded-md border border-line px-2.5 py-1 font-semibold text-ink hover:bg-cream"
+                >
+                  Try again
+                </button>
+              )}
+            </div>
+          )}
           <ResultsPanel demoMode={demoMode} />
           <div className="rounded-xl bg-navy-deep p-5 text-white shadow-sm">
             <p className="font-mono text-[10.5px] font-semibold uppercase tracking-[0.15em] text-white/60">
               3-Stage Identity · Batch 2029
             </p>
-            <h2 className="mt-1 font-serif text-2xl font-semibold text-white">{studentProfile.fullName}</h2>
+            <h2 className="mt-1 font-serif text-2xl font-semibold text-white">
+              {studentProfile?.fullName ?? "Your account"}
+            </h2>
             <div className="mt-2 flex flex-wrap gap-2 font-mono text-xs">
-              <span className="rounded-md bg-academic px-2.5 py-1 text-white">PRN {studentProfile.prn}</span>
+              <span className="rounded-md bg-academic px-2.5 py-1 text-white">
+                PRN {studentProfile?.prn ?? "not on file"}
+              </span>
               <span className="rounded-md bg-white/10 px-2.5 py-1 text-slate-200">
-                {studentProfile.theorySection} · {studentProfile.labSection} · {studentProfile.etaGroup}
+                {studentProfile
+                  ? `${studentProfile.theorySection} · ${studentProfile.labSection} · ${studentProfile.etaGroup}`
+                  : "Sections appear once your record is linked"}
               </span>
             </div>
             <div className="no-print mt-3 flex flex-wrap gap-2">

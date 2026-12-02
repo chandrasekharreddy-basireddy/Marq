@@ -395,7 +395,7 @@ export function FacultyPortal({ demoMode, isTa = false }: FacultyPortalProps) {
       </div>
 
       {/* Week 6-8: class analytics, consolidated export, blank template */}
-      {selectedOffering && !isTa && <AnalyticsPanel offeringId={selectedOffering} />}
+      {selectedOffering && !isTa && <AnalyticsPanel offeringId={selectedOffering} demoMode={demoMode} />}
 
       {/* V3 Feature: Faculty Grading Curve & Moderation Studio (Hidden for TAs) */}
       {!isTa && (
@@ -551,7 +551,7 @@ export function FacultyPortal({ demoMode, isTa = false }: FacultyPortalProps) {
                   value={replyText[t.id] || ""}
                   onChange={(e) => setReplyText((p) => ({ ...p, [t.id]: e.target.value }))}
                   placeholder="Faculty explanation..."
-                  className="rounded border border-line bg-white px-2.5 py-1.5 sm:col-span-6"
+                  className="rounded border border-line bg-surface px-2.5 py-1.5 sm:col-span-6"
                 />
                 <input
                   type="number"
@@ -559,7 +559,7 @@ export function FacultyPortal({ demoMode, isTa = false }: FacultyPortalProps) {
                   value={replyScore[t.id] || ""}
                   onChange={(e) => setReplyScore((p) => ({ ...p, [t.id]: e.target.value }))}
                   placeholder="New score (opt)"
-                  className="rounded border border-line bg-white px-2.5 py-1.5 font-mono sm:col-span-2"
+                  className="rounded border border-line bg-surface px-2.5 py-1.5 font-mono sm:col-span-2"
                 />
                 <button
                   onClick={() => resolveRecheck(t.id, true)}
@@ -569,7 +569,7 @@ export function FacultyPortal({ demoMode, isTa = false }: FacultyPortalProps) {
                 </button>
                 <button
                   onClick={() => resolveRecheck(t.id, false)}
-                  className="rounded border border-line bg-white px-2.5 py-1.5 font-semibold text-ink sm:col-span-2"
+                  className="rounded border border-line bg-surface px-2.5 py-1.5 font-semibold text-ink sm:col-span-2"
                 >
                   Keep Same
                 </button>

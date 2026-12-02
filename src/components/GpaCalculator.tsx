@@ -232,7 +232,7 @@ export function GpaCalculator() {
             </button>
             <button
               onClick={() => setSemesters(makeBlankSemesters())}
-              className="inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-crimson/30 bg-white px-3 text-xs font-semibold text-crimson hover:bg-crimson/5"
+              className="inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-crimson/30 bg-surface px-3 text-xs font-semibold text-crimson hover:bg-crimson/5"
             >
               <RotateCcw className="h-3.5 w-3.5" /> Blank
             </button>
@@ -324,7 +324,7 @@ export function GpaCalculator() {
                           value={c.code}
                           placeholder="CS201"
                           onChange={(e) => updateCourse(sIdx, cIdx, { code: e.target.value })}
-                          className="w-full rounded-lg border border-line bg-white px-2.5 py-2 font-mono text-base md:text-xs"
+                          className="w-full rounded-lg border border-line bg-surface px-2.5 py-2 font-mono text-base md:text-xs"
                         />
                       </div>
                       <div>
@@ -336,7 +336,7 @@ export function GpaCalculator() {
                           value={c.name}
                           placeholder="Course name (optional)"
                           onChange={(e) => updateCourse(sIdx, cIdx, { name: e.target.value })}
-                          className="w-full rounded-lg border border-line bg-white px-2.5 py-2 text-base md:text-xs"
+                          className="w-full rounded-lg border border-line bg-surface px-2.5 py-2 text-base md:text-xs"
                         />
                       </div>
                     </div>
@@ -353,7 +353,7 @@ export function GpaCalculator() {
                           max={12}
                           value={c.credits}
                           onChange={(e) => updateCourse(sIdx, cIdx, { credits: Number(e.target.value) })}
-                          className="w-full rounded-lg border border-line bg-white px-2.5 py-2 font-mono text-base md:text-xs"
+                          className="w-full rounded-lg border border-line bg-surface px-2.5 py-2 font-mono text-base md:text-xs"
                         />
                       </div>
                       <div>
@@ -369,7 +369,7 @@ export function GpaCalculator() {
                           value={c.marks}
                           placeholder="0 – 100"
                           onChange={(e) => updateCourse(sIdx, cIdx, { marks: e.target.value })}
-                          className="w-full rounded-lg border border-line bg-white px-2.5 py-2 font-mono text-base disabled:opacity-50 md:text-xs"
+                          className="w-full rounded-lg border border-line bg-surface px-2.5 py-2 font-mono text-base disabled:opacity-50 md:text-xs"
                         />
                       </div>
                     </div>
@@ -382,7 +382,7 @@ export function GpaCalculator() {
                         <select
                           value={c.mode}
                           onChange={(e) => updateCourse(sIdx, cIdx, { mode: e.target.value as CourseMode })}
-                          className="w-full rounded-lg border border-line bg-white px-2 py-2 text-base md:text-xs"
+                          className="w-full rounded-lg border border-line bg-surface px-2 py-2 text-base md:text-xs"
                         >
                           <option value="graded">Marks /100</option>
                           <option value="AU">AU (Audit)</option>
@@ -398,7 +398,7 @@ export function GpaCalculator() {
                         <button
                           onClick={() => deleteCourse(sIdx, cIdx)}
                           aria-label="Remove course"
-                          className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-crimson/25 bg-white text-crimson hover:bg-crimson/5"
+                          className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-crimson/25 bg-surface text-crimson hover:bg-crimson/5"
                         >
                           <Trash2 className="h-3.5 w-3.5" />
                         </button>
@@ -466,7 +466,7 @@ export function GpaCalculator() {
       {/* Customise Scale Modal */}
       {showScaleModal && (
         <div className="fixed inset-0 z-50 flex items-end justify-center bg-ink/50 p-3 md:items-center">
-          <div className="max-h-[85vh] w-full max-w-md overflow-y-auto rounded-2xl bg-white p-5 shadow-2xl">
+          <div className="max-h-[85vh] w-full max-w-md overflow-y-auto rounded-2xl bg-surface p-5 shadow-2xl">
             <div className="flex items-center justify-between">
               <h3 className="font-serif text-xl font-semibold">Customise 100-Mark Cutoffs</h3>
               <button onClick={() => setShowScaleModal(false)} className="text-ink-muted hover:text-ink">
@@ -491,7 +491,7 @@ export function GpaCalculator() {
                           prev.map((x, i) => (i === idx ? { ...x, minMarks: Number(e.target.value) || 0 } : x))
                         )
                       }
-                      className="w-16 rounded border border-line bg-white px-2 py-1 font-mono text-xs"
+                      className="w-16 rounded border border-line bg-surface px-2 py-1 font-mono text-xs"
                     />
                     <input
                       type="number"
@@ -504,7 +504,7 @@ export function GpaCalculator() {
                           prev.map((x, i) => (i === idx ? { ...x, points: Number(e.target.value) || 0 } : x))
                         )
                       }
-                      className="w-14 rounded border border-line bg-white px-2 py-1 font-mono text-xs"
+                      className="w-14 rounded border border-line bg-surface px-2 py-1 font-mono text-xs"
                     />
                   </div>
                 </div>

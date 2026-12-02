@@ -241,11 +241,11 @@ export function AdminPortal({ demoMode }: AdminPortalProps) {
         <div className="mt-5 divide-y divide-line border-t border-line text-sm">
           {staff.map((s) => (
             <div key={s.email} className="flex flex-wrap items-center justify-between gap-2 py-2.5">
-              <div>
-                <p className="font-mono text-xs font-medium text-ink">{s.email}</p>
+              <div className="min-w-0 flex-1">
+                <p className="truncate font-mono text-xs font-medium text-ink">{s.email}</p>
                 <p className="text-xs text-ink-muted">{s.department || "Sai University"}</p>
               </div>
-              <span className="rounded-md bg-paper px-2.5 py-0.5 font-mono text-xs uppercase text-ink">
+              <span className="shrink-0 rounded-md bg-paper px-2.5 py-0.5 font-mono text-xs uppercase text-ink">
                 {s.assignedRole}
               </span>
             </div>

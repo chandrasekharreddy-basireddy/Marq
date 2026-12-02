@@ -17,6 +17,7 @@ import { AdminPortal } from "@/components/AdminPortal";
 import { PwaManager } from "@/components/PwaManager";
 import { DEMO_USERS } from "@/lib/demo/mockData";
 import { NotificationBell } from "@/components/NotificationBell";
+import { ThemeToggle } from "@/components/ThemeToggle";
 import { clearAllOfflineMarks } from "@/lib/pwa/offlineMarks";
 
 type Role = "student" | "ta" | "faculty" | "admin";
@@ -108,7 +109,7 @@ export function MarqApp() {
             <img
               src="/saiu-emblem.png"
               alt="Sai University"
-              className="h-9 w-9 rounded-md bg-white p-1 object-contain"
+              className="h-9 w-9 rounded-md bg-surface p-1 object-contain"
             />
             <div className="leading-tight">
               <p className="font-serif text-lg font-semibold tracking-tight text-white">SaiU Marks</p>
@@ -159,7 +160,7 @@ export function MarqApp() {
                       onClick={() => setDemoRole(r)}
                       className={`rounded-md px-2 py-1.5 text-xs font-semibold capitalize transition ${
                         demoRole === r
-                          ? "bg-white text-navy-deep"
+                          ? "bg-surface text-navy-deep"
                           : "bg-white/10 text-slate-200 hover:bg-white/20"
                       }`}
                     >
@@ -200,13 +201,13 @@ export function MarqApp() {
       {/* Right Workspace Column */}
       <div className="flex min-w-0 flex-col">
         {/* Mobile Deep Navy Top Bar (Image 14) + Desktop White 64px Top Bar (Image 02-13) */}
-        <header className="no-print sticky top-0 z-30 border-b border-line bg-navy-deep text-white lg:bg-white lg:text-ink">
+        <header className="no-print sticky top-0 z-30 border-b border-line bg-navy-deep text-white lg:bg-surface lg:text-ink">
           <div className="flex h-16 items-center justify-between gap-3 px-4 sm:px-6">
             <div className="flex items-center gap-2.5 lg:hidden">
               <img
                 src="/saiu-emblem.png"
                 alt="SaiU"
-                className="h-7 w-7 rounded bg-white p-0.5 object-contain"
+                className="h-7 w-7 rounded bg-surface p-0.5 object-contain"
               />
               <span className="font-serif text-lg font-semibold">SaiU Marks Portal</span>
             </div>
@@ -251,6 +252,7 @@ export function MarqApp() {
                 </button>
               )}
 
+              <ThemeToggle className="hidden lg:inline-flex" />
               <span className="hidden h-8 w-8 items-center justify-center rounded-lg border border-line text-ink-muted lg:inline-flex">
                 <NotificationBell demoMode={demoMode} />
               </span>
@@ -268,7 +270,7 @@ export function MarqApp() {
           {activeUser.role === "admin" && <AdminPortal demoMode={demoMode} />}
         </main>
 
-        <footer className="no-print hidden border-t border-line bg-white px-6 py-4 text-xs text-ink-muted lg:block">
+        <footer className="no-print hidden border-t border-line bg-surface px-6 py-4 text-xs text-ink-muted lg:block">
           <div className="mx-auto flex max-w-6xl items-center justify-between">
             <span className="inline-flex items-center gap-1.5">
               <Shield className="h-3.5 w-3.5 text-navy" />

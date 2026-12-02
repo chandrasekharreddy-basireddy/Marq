@@ -41,12 +41,16 @@ interface Analytics {
 const fmt = (n: number | null, d = 1) => (n === null || !Number.isFinite(n) ? "—" : n.toFixed(d));
 
 /** Week 6-8: what a faculty member could not see before — the shape of their class. */
-export function AnalyticsPanel({ offeringId }: { offeringId: string }) {
+export function AnalyticsPanel({ offeringId, demoMode = false }: { offeringId: string; demoMode?: boolean }) {
   const [data, setData] = useState<Analytics | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
 
   const load = useCallback(async () => {
+    if (demoMode) {
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     setError(null);
     try {
@@ -59,12 +63,13 @@ export function AnalyticsPanel({ offeringId }: { offeringId: string }) {
     } finally {
       setLoading(false);
     }
-  }, [offeringId]);
+  }, [offeringId, demoMode]);
 
   useEffect(() => {
     void load();
   }, [load]);
 
+  if (demoMode) return null;
   if (loading) return <div className="editorial-card p-5 text-sm text-ink-muted">Crunching the class data…</div>;
   if (error) return <div className="editorial-card p-5 text-sm text-crimson">{error}</div>;
   if (!data) return null;

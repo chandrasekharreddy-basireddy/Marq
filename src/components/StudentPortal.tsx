@@ -290,7 +290,7 @@ export function StudentPortal({ demoMode, userId }: StudentPortalProps) {
             className={`rounded-xl border px-4 py-2 text-sm font-semibold transition ${
               activeTab === t.id
                 ? "border-ink bg-ink text-paper"
-                : "border-line bg-white text-ink-muted hover:bg-cream hover:text-ink"
+                : "border-line bg-surface text-ink-muted hover:bg-cream hover:text-ink"
             }`}
           >
             {t.label}
@@ -311,7 +311,7 @@ export function StudentPortal({ demoMode, userId }: StudentPortalProps) {
         <div className="space-y-4">
           <ResultsPanel demoMode={demoMode} />
           <div className="rounded-xl bg-navy-deep p-5 text-white shadow-sm">
-            <p className="font-mono text-[10.5px] font-semibold uppercase tracking-[0.15em] text-academic-soft/80">
+            <p className="font-mono text-[10.5px] font-semibold uppercase tracking-[0.15em] text-white/60">
               3-Stage Identity · Batch 2029
             </p>
             <h2 className="mt-1 font-serif text-2xl font-semibold text-white">{studentProfile.fullName}</h2>
@@ -415,7 +415,7 @@ export function StudentPortal({ demoMode, userId }: StudentPortalProps) {
                       </span>
                       <button
                         onClick={() => { setSelectedMark(m); setRecheckStatus(null); }}
-                        className="no-print inline-flex items-center gap-1 rounded-lg border border-line bg-white px-2.5 py-1 text-xs font-semibold text-ink hover:bg-cream"
+                        className="no-print inline-flex items-center gap-1 rounded-lg border border-line bg-surface px-2.5 py-1 text-xs font-semibold text-ink hover:bg-cream"
                       >
                         <MessageSquarePlus className="h-3.5 w-3.5" /> Recheck
                       </button>
@@ -477,7 +477,7 @@ export function StudentPortal({ demoMode, userId }: StudentPortalProps) {
                   />
                   <div className="mt-2 flex flex-wrap gap-2 font-mono text-[11px] text-ink-muted">
                     {(["O", "A+", "A"] as const).map((t) => (
-                      <span key={t} className="rounded border border-line bg-white px-2 py-0.5">
+                      <span key={t} className="rounded border border-line bg-surface px-2 py-0.5">
                         For {t}: <strong>{sim.neededForTarget[t] === null ? "Unreachable" : `${sim.neededForTarget[t]}%`}</strong>
                       </span>
                     ))}
@@ -516,7 +516,7 @@ export function StudentPortal({ demoMode, userId }: StudentPortalProps) {
       {/* Bottom Sheet Recheck Modal */}
       {selectedMark && (
         <div className="fixed inset-0 z-50 flex items-end justify-center bg-ink/50 p-3 md:items-center">
-          <div className="w-full max-w-md rounded-2xl bg-white p-5 shadow-2xl">
+          <div className="w-full max-w-md rounded-2xl bg-surface p-5 shadow-2xl">
             <h4 className="font-serif text-xl font-semibold">Recheck — {selectedMark.courseCode}</h4>
             <p className="mt-1 text-xs text-ink-muted">{selectedMark.assessmentTitle}</p>
             <form onSubmit={submitRecheck} className="mt-3 space-y-3">

@@ -15,13 +15,52 @@
 ## Quick Start (Local Demo Mode)
 ```bash
 npm install
-cp .env.example .env.local
 npm run dev
 ```
+No `.env.local` is needed: with no Supabase credentials and a development build, `isDemoMode()` returns true and the portal runs on mock data with a Student / TA / Faculty / Admin role switcher. Copy `.env.example` to `.env.local` only when you want to point the app at the real database.
 Open `http://localhost:3000`. With `NEXT_PUBLIC_DEMO_MODE=true` locally, you can test Student, Faculty, and Admin views and drag-and-drop any of the 5 `.xlsx` sample files immediately. *(Demo Mode is hard-blocked in Vercel production builds.)*
 
-## Production Deployment (Supabase + Brevo + Vercel + GitHub Student Pack)
-1. **Supabase**: Create a project and run `supabase/migrations/001_init_schema.sql`, `002_rls_and_security.sql`, and `003_seed_demo.sql` in the SQL Editor.
-2. **Custom Domain (GitHub Student Pack)**: Claim a free `.me`/`.tech` domain via Namecheap or Name.com, attach it to Vercel, and add Brevo's **SPF, DKIM, and DMARC** DNS records so OTP emails reach `@saiuniversity.edu.in` primary inboxes instead of Spam.
-3. **Vercel Environment Variables**: Set `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `AUTH_PEPPER` (`openssl rand -hex 32`), `APP_URL`, `BREVO_API_KEY`, `BREVO_SENDER_EMAIL`, and `NEXT_PUBLIC_DEMO_MODE=false`.
-4. **Verify**: Run `npm run typecheck`, `npm test`, and `npm run build` before pushing.
+## Deployment (Vercel + Supabase + Brevo)
+
+**Repository:** https://github.com/chandrasekharreddy-basireddy/Marq (private, branch `main`)
+
+**Supabase project:** `Marq` — ref `brtgobbowtiggixgmvkz`, region `ap-south-1` (Mumbai).
+All six migrations in `supabase/migrations/` are already applied to it: 21 tables, RLS enabled **and forced** on every one, zero table grants to `anon`, and the `check_rate_limit` / `verify_and_consume_otp` RPCs in place. Seeded: 8 schools, 5 courses, 2 semesters, and two pre-authorised staff emails (`registrar@saiuniversity.edu.in` → admin, `dean.scds@saiuniversity.edu.in` → faculty).
+
+The database is intentionally empty of students, offerings and enrolments. Run `supabase/seed_demo_offering.sql` if you want a Fall 2026 course and a six-student roster to test uploads against; the file also contains the two statements that remove it again.
+
+### 1. Vercel project
+
+Import the GitHub repo. Framework is detected from `vercel.json` (Next.js, region `bom1`). Set **Node.js 22.x** in Project Settings → General, because `@supabase/supabase-js` requires Node ≥ 22.
+
+### 2. Environment variables
+
+Set these in Vercel → Project Settings → Environment Variables (Production, and Preview if you want preview deploys to work):
+
+| Variable | Value |
+|---|---|
+| `SUPABASE_URL` | `https://brtgobbowtiggixgmvkz.supabase.co` |
+| `SUPABASE_SERVICE_ROLE_KEY` | Supabase → Project Settings → API keys → `service_role` (secret — never expose to the client) |
+| `AUTH_PEPPER` | generate once: `openssl rand -hex 32` |
+| `APP_URL` | your production URL, e.g. `https://marq.your-domain.me` |
+| `BREVO_API_KEY` | Brevo → SMTP & API → API keys |
+| `BREVO_SENDER_EMAIL` | a sender on a domain verified in Brevo |
+| `BREVO_SENDER_NAME` | `Marq — Sai University Portal` |
+| `NEXT_PUBLIC_DEMO_MODE` | `false` |
+
+Two things that bite here:
+
+- `AUTH_PEPPER` must never change after launch. It derives every password hash, session token hash, OTP hash and transcript signature — rotating it invalidates all of them at once.
+- `BREVO_SENDER_EMAIL` must be on a domain with Brevo's SPF, DKIM and DMARC records, or OTP mail lands in spam and nobody can complete signup. Signup cannot finish without a working Brevo key: the route returns "Email delivery is not configured on the server." and creates no account.
+
+Demo mode is hard-blocked on Vercel (`VERCEL_ENV=production`), so the deployed site always requires a real login.
+
+### 3. First admin
+
+`registrar@saiuniversity.edu.in` is pre-authorised in `staff_allowlist`. Sign up with that address, verify the OTP, and the account is created with the `admin` role. Any other `@*.saiuniversity.edu.in` address signs up as a student. To pre-authorise a real faculty member, insert their email into `staff_allowlist` **before** they sign up (Admin portal → Staff Role Allowlist also works once you are in).
+
+### 4. Before you push
+
+```bash
+npm run typecheck && npm test && npm run build
+```

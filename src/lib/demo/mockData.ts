@@ -12,6 +12,9 @@ export interface DemoAssessmentMark {
   maxMarks: number;
   weightagePct: number;
   attendanceStatus: "present" | "absent" | "exempt" | "pending";
+  /** Student identifiers carried by the faculty marks feed. */
+  prn?: string | null;
+  studentName?: string | null;
   status: "draft" | "published";
   publishedAt: string | null;
   remarks: string | null;

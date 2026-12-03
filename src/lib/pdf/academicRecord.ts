@@ -52,7 +52,11 @@ export async function renderAcademicRecord(input: AcademicRecordInput): Promise<
   const doc = new PDFDocument({ size: "A4", margin: 48, info: { Title: "Marq Academic Record", Author: "Marq - Sai University Chennai" } });
   const chunks: Buffer[] = [];
   doc.on("data", (c: Buffer) => chunks.push(c));
-  const finished = new Promise<Buffer>((resolve) => doc.on("end", () => resolve(Buffer.concat(chunks))));
+  // A font/layout error rejects nowhere by default and the route just times out.
+  const finished = new Promise<Buffer>((resolve, reject) => {
+    doc.on("end", () => resolve(Buffer.concat(chunks)));
+    doc.on("error", (err: Error) => reject(err));
+  });
 
   const left = 48;
   const right = 595.28 - 48;

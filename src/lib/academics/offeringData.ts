@@ -112,6 +112,8 @@ export interface OfferingAssessment {
 }
 
 export interface MarkCell {
+  /** Primary key of the marks row — quick-edit needs the real UUID. */
+  markId: string;
   assessmentId: string;
   studentId: string;
   score: number | null;
@@ -146,10 +148,11 @@ export async function loadMarks(
   for (let i = 0; i < assessmentIds.length; i += CHUNK) {
     const { data } = await supabase
       .from("marks")
-      .select("assessment_id, student_id, score, attendance_status")
+      .select("id, assessment_id, student_id, score, attendance_status")
       .in("assessment_id", assessmentIds.slice(i, i + CHUNK));
     for (const row of data ?? []) {
       out.push({
+        markId: row.id as string,
         assessmentId: row.assessment_id as string,
         studentId: row.student_id as string,
         score: row.score === null ? null : Number(row.score),

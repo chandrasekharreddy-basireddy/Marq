@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { getSupabaseAdmin } from "@/lib/db/supabase";
 import { requireRoles, jsonError } from "@/lib/auth/guard";
-import { getClientIp, logSecurityEvent } from "@/lib/auth/session";
+import { checkRateLimit, getClientIp, logSecurityEvent } from "@/lib/auth/session";
 
 const schema = z.object({
   prn: z.string().trim().min(3).max(40),
@@ -39,15 +39,35 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  const { data: candidates } = await supabase
-    .from("students")
-    .select("id, prn, provisional_no, application_no, email, user_id, full_name, school_code")
-    .or(
-      `prn.eq.${value},provisional_no.eq.${value},application_no.eq.${value}`
-    )
-    .limit(1);
+  if (!/^[A-Z0-9_-]{3,40}$/.test(value)) {
+    return jsonError("That does not look like a PRN. Check the number on your ID card.");
+  }
 
-  const row = candidates?.[0];
+  if (!(await checkRateLimit(`claim:${guard.id}`, 5, 600))) {
+    return jsonError("Too many attempts. Wait a few minutes and try again.", 429);
+  }
+
+  // Three parameterised lookups instead of interpolating into a PostgREST .or().
+  interface RosterRow {
+    id: string;
+    prn: string | null;
+    email: string | null;
+    user_id: string | null;
+    full_name: string;
+    school_code: string | null;
+  }
+  let row: RosterRow | null = null;
+  for (const column of ["prn", "provisional_no", "application_no"]) {
+    const { data } = await supabase
+      .from("students")
+      .select("id, prn, email, user_id, full_name, school_code")
+      .eq(column, value)
+      .limit(1);
+    if (data?.[0]) {
+      row = data[0] as RosterRow;
+      break;
+    }
+  }
   if (!row) {
     return NextResponse.json(
       { error: "No roster entry matches that PRN. Check the number on your ID card, or ask the exam cell to import your record." },

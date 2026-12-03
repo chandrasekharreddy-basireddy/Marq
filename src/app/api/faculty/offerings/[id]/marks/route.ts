@@ -51,7 +51,7 @@ export async function GET(req: NextRequest, ctx: Ctx) {
       const assessment = assessmentById.get(m.assessmentId);
       if (!student || !assessment) return null;
       return {
-        markId: `${m.assessmentId}:${m.studentId}`,
+        markId: m.markId,
         assessmentId: m.assessmentId,
         courseCode: offering.course.code,
         courseTitle: offering.course.title,

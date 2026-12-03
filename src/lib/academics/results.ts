@@ -193,7 +193,10 @@ export function computeSemesterResults(courses: ResultCourse[]): SemesterResult[
       semester,
       sgpa: weighted(complete),
       provisionalSgpa: weighted(anyGraded),
-      creditsEarned: round2(complete.reduce((s, r) => s + r.credits, 0)),
+      // A fail earns no credits, whatever the grade point says.
+      creditsEarned: round2(
+        complete.filter((r) => r.gradePoints !== null && r.gradePoints > 0).reduce((s, r) => s + r.credits, 0)
+      ),
       creditsInProgress: round2(
         results.filter((r) => !r.isComplete).reduce((s, r) => s + r.credits, 0)
       ),
@@ -264,7 +267,11 @@ export function computeDegreeAudit(courses: ResultCourse[]): DegreeAudit {
   const buckets: DegreeAuditBucket[] = (Object.keys(DEGREE_REQUIREMENTS) as DegreeAuditBucket["key"][]).map(
     (key) => {
       const rows = results.filter((r) => bucketFor(r.courseType) === key);
-      const earned = round2(rows.filter((r) => r.isComplete).reduce((s, r) => s + r.credits, 0));
+      const earned = round2(
+        rows
+          .filter((r) => r.isComplete && r.gradePoints !== null && r.gradePoints > 0)
+          .reduce((s, r) => s + r.credits, 0)
+      );
       const inProgress = round2(rows.filter((r) => !r.isComplete).reduce((s, r) => s + r.credits, 0));
       const required = DEGREE_REQUIREMENTS[key].required;
       return {

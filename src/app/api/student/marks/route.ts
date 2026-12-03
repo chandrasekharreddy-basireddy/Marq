@@ -70,12 +70,45 @@ export async function GET() {
 
   const { data: rechecks } = await supabase
     .from("recheck_tickets")
-    .select("id, mark_id, reason, status, faculty_response, created_at")
+    .select(
+      "id, mark_id, reason, status, faculty_response, created_at, marks!inner(id, assessments!inner(title, course_offerings!inner(courses!inner(code, title))))"
+    )
     .eq("student_id", student.id)
     .order("created_at", { ascending: false });
 
+  // The UI works in camelCase; send it shaped rather than raw snake_case joins.
+  const mappedRechecks = (rechecks ?? []).map((raw) => {
+    const row = raw as unknown as {
+      id: string;
+      mark_id: string;
+      reason: string;
+      status: string;
+      faculty_response: string | null;
+      created_at: string;
+      marks?: {
+        id: string;
+        assessments?: {
+          title?: string;
+          course_offerings?: { courses?: { code?: string; title?: string } };
+        };
+      };
+    };
+    const assessment = row.marks?.assessments;
+    return {
+      id: row.id,
+      markId: row.mark_id,
+      reason: row.reason,
+      status: row.status,
+      facultyResponse: row.faculty_response,
+      createdAt: row.created_at,
+      courseCode: assessment?.course_offerings?.courses?.code ?? "",
+      courseTitle: assessment?.course_offerings?.courses?.title ?? "",
+      assessmentTitle: assessment?.title ?? "",
+    };
+  });
+
   return NextResponse.json(
-    { student, marks: markRows ?? [], rechecks: rechecks ?? [] },
+    { student, marks: markRows ?? [], rechecks: mappedRechecks },
     { headers: { "Cache-Control": "no-store, private" } }
   );
 }

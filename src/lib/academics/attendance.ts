@@ -8,6 +8,12 @@
 
 export const DEFAULT_ATTENDANCE_THRESHOLD = 75;
 
+/** Clamps any computed percentage into 0..100 (a negative used to wrap to 100). */
+function clampPct(value: number): number {
+  if (!Number.isFinite(value)) return 0;
+  return Math.min(100, Math.max(0, value));
+}
+
 export interface AttendanceNumbers {
   classesHeld: number | null;
   classesAttended: number | null;

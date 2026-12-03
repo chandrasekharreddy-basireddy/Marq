@@ -90,7 +90,8 @@ export async function POST(req: NextRequest, ctx: Ctx) {
 
   let parsed;
   try {
-    parsed = parseMarksheetBuffer(buffer, file.name);
+    // A roster sheet carries identity columns only — no assessment columns.
+    parsed = parseMarksheetBuffer(buffer, file.name, { allowZeroAssessments: true });
   } catch (err) {
     return jsonError(err instanceof Error ? err.message : "Could not read the roster file.");
   }

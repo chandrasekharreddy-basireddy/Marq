@@ -21,11 +21,11 @@ export async function GET(req: NextRequest, ctx: Ctx) {
   const [{ data: instructors }, { data: tas }] = await Promise.all([
     supabase
       .from("offering_faculty")
-      .select("id, role_in_offering, users!inner(id, email, full_name, role)")
+      .select("id, role_in_offering, users!offering_faculty_user_id_fkey(id, email, full_name, role)")
       .eq("offering_id", id),
     supabase
       .from("offering_tas")
-      .select("id, users!inner(id, email, full_name, role)")
+      .select("id, users!offering_faculty_user_id_fkey(id, email, full_name, role)")
       .eq("offering_id", id),
   ]);
 

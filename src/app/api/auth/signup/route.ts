@@ -127,61 +127,9 @@ export async function POST(req: NextRequest) {
     userId = created.id;
   }
 
-  // Link to a pre-existing roster row. Roster imports usually carry a PRN but no
-  // email, so the PRN is checked first — inserting a second row for the same
-  // PRN silently failed on the unique constraint and left the account orphaned.
-  if (assignedRole === "student") {
-    const prn = parsed.data.prn?.trim().toUpperCase() || null;
-    let linked = false;
-
-    if (prn) {
-      const { data: byPrn } = await supabase
-        .from("students")
-        .select("id, user_id, email")
-        .or(`prn.eq.${prn},provisional_no.eq.${prn},application_no.eq.${prn}`)
-        .limit(1);
-
-      const row = byPrn?.[0];
-      if (row && (!row.user_id || row.user_id === userId)) {
-        await supabase
-          .from("students")
-          .update({ user_id: userId, email: row.email ?? email })
-          .eq("id", row.id);
-        linked = true;
-      }
-    }
-
-    if (!linked) {
-      const { data: byEmail } = await supabase
-        .from("students")
-        .select("id")
-        .eq("email", email)
-        .maybeSingle();
-
-      if (byEmail) {
-        await supabase.from("students").update({ user_id: userId }).eq("id", byEmail.id);
-        linked = true;
-      }
-    }
-
-    if (!linked && assignedSchool) {
-      const { error: studentErr } = await supabase.from("students").insert({
-        user_id: userId,
-        email,
-        full_name: parsed.data.fullName,
-        school_code: assignedSchool,
-        batch_year: new Date().getFullYear() + 3,
-        prn,
-        provisional_no: parsed.data.provisionalNo || null,
-        application_no: parsed.data.applicationNo || null,
-      });
-      // A failure here must not block the account: the student can claim their
-      // roster row from the portal instead of being stuck on an empty ledger.
-      if (studentErr) {
-        await logSecurityEvent(userId, "SIGNUP_STUDENT_ROW_FAILED", studentErr.message.slice(0, 120), getClientIp(req));
-      }
-    }
-  }
+  // Roster linking happens in /api/auth/verify-otp, once the email is proven.
+  // Doing it here let an unverified signup claim somebody else's record, and the
+  // PRN had to be interpolated into a PostgREST `.or()` filter to match at all.
 
   // Invalidate any prior unused signup OTPs for this email
   await supabase

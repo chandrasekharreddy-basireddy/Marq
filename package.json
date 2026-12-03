@@ -2,10 +2,10 @@
   "name": "marq-saiu-portal",
   "version": "1.0.0",
   "private": true,
-  "description": "Marq \u2014 Sai University Marks & Assessment Portal PWA with custom Brevo domain auth and Supabase PostgreSQL",
+  "description": "Marq — Sai University Marks & Assessment Portal PWA with custom Brevo domain auth and Supabase PostgreSQL",
   "scripts": {
     "dev": "next dev",
-    "build": "NEXT_PUBLIC_BUILD_STAMP=$(date -u +%Y%m%d-%H%M) next build",
+    "build": "next build",
     "start": "next start",
     "lint": "next lint",
     "typecheck": "tsc --noEmit",
@@ -14,7 +14,7 @@
   "dependencies": {
     "@e965/xlsx": "^0.20.3",
     "@supabase/supabase-js": "^2.45.4",
-    "lucide-react": "^0.453.0",
+    "lucide-react": "^1.86.0",
     "next": "^15.5.29",
     "pdfkit": "^0.21.0",
     "react": "^19.3.1",

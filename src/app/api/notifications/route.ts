@@ -1,11 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getSupabaseAdmin } from "@/lib/db/supabase";
 import { requireRoles, jsonError } from "@/lib/auth/guard";
+import { ALL_ROLES } from "@/lib/auth/permissions";
 import { pushConfigured } from "@/lib/notify/push";
 
 /** GET /api/notifications — the bell: latest 50, plus the unread count. */
 export async function GET(req: NextRequest) {
-  const guard = await requireRoles(req, []);
+  const guard = await requireRoles(req, ALL_ROLES);
   if (guard instanceof NextResponse) return guard;
 
   const supabase = getSupabaseAdmin();

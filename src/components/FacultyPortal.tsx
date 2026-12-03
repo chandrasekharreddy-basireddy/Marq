@@ -120,7 +120,7 @@ export function FacultyPortal({ demoMode, isTa = false }: FacultyPortalProps) {
   const diffSummary = useMemo(() => {
     if (!preview) return null;
     const baseline = drafts.map((d) => ({
-      identityKey: "2025SCDS0042",
+      identityKey: (d.prn || "").toUpperCase(),
       assessmentTitle: d.assessmentTitle,
       score: d.score,
       attendanceStatus: d.attendanceStatus,

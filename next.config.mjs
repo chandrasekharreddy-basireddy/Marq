@@ -24,10 +24,22 @@ const securityHeaders = [
   },
 ];
 
+const BUILD_STAMP = new Date().toISOString().slice(0, 13).replace(/[-T:]/g, "");
+
 const nextConfig = {
+  env: {
+    // Replaces the shell-dependent `$(date ...)` that failed on Windows.
+    NEXT_PUBLIC_BUILD_STAMP: process.env.NEXT_PUBLIC_BUILD_STAMP || BUILD_STAMP,
+  },
   reactStrictMode: true,
   // pdfkit reads its font metrics at runtime; keep it out of the webpack bundle.
   serverExternalPackages: ["pdfkit"],
+  // pdfkit loads its font metrics from disk at runtime; without this the
+  // serverless bundle is missing them and PDF generation throws.
+  outputFileTracingIncludes: {
+    "/api/student/transcript/pdf": ["./node_modules/pdfkit/js/data/**/*"],
+    "/api/student/grade-card/pdf": ["./node_modules/pdfkit/js/data/**/*"],
+  },
   poweredByHeader: false,
   async headers() {
     return [

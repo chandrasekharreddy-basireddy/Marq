@@ -153,7 +153,11 @@ function detectArchetype(filename: string, headers: string[]): MarksheetArchetyp
   return "GENERIC_ASSESSMENT";
 }
 
-export function parseMarksheetBuffer(buffer: ArrayBuffer | Buffer, filename: string): ParseMarksheetResult {
+export function parseMarksheetBuffer(
+  buffer: ArrayBuffer | Buffer,
+  filename: string,
+  options: { allowZeroAssessments?: boolean } = {}
+): ParseMarksheetResult {
   const workbook = XLSX.read(buffer, { type: "buffer", cellDates: false });
   const firstSheetName = workbook.SheetNames[0];
   if (!firstSheetName) {
@@ -229,7 +233,7 @@ export function parseMarksheetBuffer(buffer: ArrayBuffer | Buffer, filename: str
     }
   });
 
-  if (assessmentCols.length === 0) {
+  if (assessmentCols.length === 0 && !options.allowZeroAssessments) {
     throw new Error("Could not detect any assessment/marks columns in the uploaded sheet.");
   }
 

@@ -6,7 +6,7 @@ import { getSupabaseAdmin, isDemoMode } from "@/lib/db/supabase";
 
 const staffSchema = z.object({
   email: z.string().min(5).max(254),
-  assignedRole: z.enum(["ta", "faculty", "admin"]),
+  assignedRole: z.enum(["ta", "faculty", "admin", "hod", "exam_cell"]),
   schoolCode: z.string().max(16).nullable().optional(),
   department: z.string().trim().max(120).optional(),
 });
@@ -33,7 +33,19 @@ export async function POST(req: NextRequest) {
 
   const parsed = staffSchema.safeParse(body);
   if (!parsed.success) {
-    return NextResponse.json({ error: "Valid SaiU email and role (ta/faculty/admin) required." }, { status: 400 });
+    return NextResponse.json({ error: "Valid SaiU email and role required." }, { status: 400 });
+  }
+
+  // Only an admin may create oversight roles, and nobody may change their own.
+  const OVERSIGHT = ["admin", "hod", "exam_cell"];
+  if (user.role !== "admin" && OVERSIGHT.includes(parsed.data.assignedRole)) {
+    return NextResponse.json(
+      { error: "Only an administrator can assign oversight roles." },
+      { status: 403 }
+    );
+  }
+  if (parsed.data.email.trim().toLowerCase() === user.email.toLowerCase()) {
+    return NextResponse.json({ error: "You cannot change your own role." }, { status: 403 });
   }
 
   const domainCheck = validateSaiUniversityEmail(parsed.data.email);

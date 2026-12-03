@@ -4,6 +4,7 @@ import { validateSaiUniversityEmail } from "@/lib/auth/domain";
 import { hashSecretToken } from "@/lib/auth/crypto";
 import { checkRateLimit, createSessionCookie, getClientIp, logSecurityEvent, verifyCsrfOrigin } from "@/lib/auth/session";
 import { getSupabaseAdmin, isDemoMode } from "@/lib/db/supabase";
+import { linkOrCreateStudent } from "@/lib/auth/rosterLink";
 
 const verifySchema = z.object({
   email: z.string().min(5).max(254),
@@ -74,6 +75,21 @@ export async function POST(req: NextRequest) {
 
   if (userErr || !user) {
     return NextResponse.json({ error: "Account not found." }, { status: 404 });
+  }
+
+  // The email is now proven, so it is safe to attach a roster row.
+  if (user.role === "student") {
+    try {
+      await linkOrCreateStudent({
+        userId: user.id,
+        email: user.email,
+        fullName: user.full_name,
+        prn: null,
+        schoolCode: user.school_code,
+      });
+    } catch {
+      // Never block sign-in on this; the portal offers a claim flow instead.
+    }
   }
 
   const res = NextResponse.json({

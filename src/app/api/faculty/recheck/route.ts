@@ -109,7 +109,13 @@ export async function POST(req: NextRequest) {
   await supabase.from("recheck_events").insert({
     ticket_id: ticket.id,
     actor_user_id: user.id,
-    event: parsed.data.status,
+    // recheck_events.event only accepts submitted/viewed/resolved_* /rejected.
+    event:
+      parsed.data.status === "under_review"
+        ? "viewed"
+        : parsed.data.status === "rejected"
+          ? "rejected"
+          : parsed.data.status,
     note: parsed.data.facultyResponse?.slice(0, 500) ?? null,
   });
 

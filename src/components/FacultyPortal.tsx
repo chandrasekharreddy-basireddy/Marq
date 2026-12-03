@@ -516,7 +516,7 @@ export function FacultyPortal({ demoMode, isTa = false }: FacultyPortalProps) {
         </div>
         <div className="divide-y divide-line">
           {drafts.map((item) => (
-            <div key={item.assessmentId} className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 text-sm">
+            <div key={item.markId} className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 text-sm">
               <div>
                 <span className="font-mono text-xs font-semibold text-crimson">{item.courseCode}</span>
                 <span className="mx-2 text-line">|</span>
@@ -622,6 +622,8 @@ export function FacultyPortal({ demoMode, isTa = false }: FacultyPortalProps) {
                   className="rounded border border-line bg-surface px-2.5 py-1.5 font-mono sm:col-span-2"
                 />
                 <button
+                  disabled={isTa}
+                  title={isTa ? "Faculty only" : undefined}
                   onClick={() => resolveRecheck(t.id, true)}
                   className="rounded bg-ink px-2.5 py-1.5 font-semibold text-paper sm:col-span-2"
                 >

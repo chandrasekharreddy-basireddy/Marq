@@ -206,7 +206,7 @@ export async function POST(req: NextRequest, ctx: Ctx) {
           .select("id, prn, email, provisional_no, application_no")
           .single();
         if (rowErr) {
-          errors.push(`${row.prn || row.email || row.full_name}: ${rowErr.message}`);
+          errors.push(`${row.prn || row.email || row.full_name}: could not be saved`);
           continue;
         }
         created++;
@@ -244,7 +244,7 @@ export async function POST(req: NextRequest, ctx: Ctx) {
     const { error } = await supabase
       .from("enrollments")
       .upsert(slice, { onConflict: "student_id,offering_id", ignoreDuplicates: true });
-    if (error) errors.push(`enrolments: ${error.message}`);
+    if (error) errors.push("enrolments: ");
     else enrolled += slice.length;
   }
 

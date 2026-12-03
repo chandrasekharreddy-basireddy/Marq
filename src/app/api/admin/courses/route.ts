@@ -71,7 +71,7 @@ export async function POST(req: NextRequest) {
 
   if (error) {
     if (error.code === "23505") return jsonError(`Course ${parsed.data.code} already exists.`, 409);
-    return jsonError(`Could not create course: ${error.message}`, 500);
+    return jsonError("Could not create the course.", 500);
   }
 
   return NextResponse.json({ ok: true, course: data }, { status: 201 });

@@ -282,7 +282,7 @@ export async function POST(req: NextRequest) {
 
       if (createErr) {
         return NextResponse.json(
-          { error: `Could not create assessment columns: ${createErr.message}` },
+          { error: "Could not create the assessment columns." },
           { status: 500 }
         );
       }

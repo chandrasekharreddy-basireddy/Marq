@@ -20,7 +20,7 @@ import { NotificationBell } from "@/components/NotificationBell";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { clearAllOfflineMarks } from "@/lib/pwa/offlineMarks";
 
-type Role = "student" | "ta" | "faculty" | "admin";
+type Role = "student" | "ta" | "faculty" | "admin" | "hod" | "exam_cell";
 
 interface CurrentUser {
   id: string;
@@ -55,7 +55,10 @@ export function MarqApp() {
     fetchSession();
   }, [fetchSession]);
 
-  const activeUser: CurrentUser | null = demoMode ? DEMO_USERS[demoRole] : user;
+  // The demo switcher only has the four seeded personas; oversight roles are
+  // real-account only, so fall back to the admin persona in demo mode.
+  const demoUser = DEMO_USERS[(demoRole === "hod" || demoRole === "exam_cell" ? "admin" : demoRole) as keyof typeof DEMO_USERS];
+  const activeUser: CurrentUser | null = demoMode ? demoUser : user;
 
   const handleLogout = async (allDevices = false) => {
     await clearAllOfflineMarks();
@@ -98,6 +101,10 @@ export function MarqApp() {
       ? "Teaching Assistant"
       : activeUser.role === "faculty"
       ? "Faculty"
+      : activeUser.role === "hod"
+      ? "School oversight"
+      : activeUser.role === "exam_cell"
+      ? "Exam cell"
       : "Administration";
 
   return (
@@ -256,7 +263,7 @@ export function MarqApp() {
               )}
 
               <ThemeToggle className="hidden lg:inline-flex" />
-              <span className="hidden h-8 w-8 items-center justify-center rounded-lg border border-line text-ink-muted lg:inline-flex">
+              <span className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-line text-ink-muted">
                 <NotificationBell demoMode={demoMode} />
               </span>
             </div>
@@ -270,7 +277,9 @@ export function MarqApp() {
           {(activeUser.role === "faculty" || activeUser.role === "ta") && (
             <FacultyPortal demoMode={demoMode} isTa={activeUser.role === "ta"} />
           )}
-          {activeUser.role === "admin" && <AdminPortal demoMode={demoMode} />}
+          {(activeUser.role === "admin" ||
+            activeUser.role === "hod" ||
+            activeUser.role === "exam_cell") && <AdminPortal demoMode={demoMode} />}
         </main>
 
         <footer className="no-print hidden border-t border-line bg-surface px-6 py-4 text-xs text-ink-muted lg:block">

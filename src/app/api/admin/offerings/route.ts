@@ -122,7 +122,7 @@ export async function POST(req: NextRequest) {
 
   if (error) {
     if (error.code === "23505") return jsonError("That course already has this section in this semester.", 409);
-    return jsonError(`Could not create offering: ${error.message}`, 500);
+    return jsonError("Could not create the offering.", 500);
   }
 
   if (facultyUserId) {

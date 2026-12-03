@@ -17,10 +17,18 @@ export interface OfferingAccess {
 export async function resolveOfferingAccess(
   userId: string,
   role: Role,
-  offering: { id: string; faculty_user_id: string | null }
+  offering: { id: string; faculty_user_id: string | null; school_code?: string | null },
+  viewerSchool?: string | null
 ): Promise<OfferingAccess> {
-  if (role === "admin" || role === "exam_cell" || role === "hod") {
+  if (role === "admin" || role === "exam_cell") {
     return { allowed: true, isOwner: false, role };
+  }
+  if (role === "hod") {
+    // A HOD sees their own school only — the previous blanket allow was an IDOR.
+    const own = (viewerSchool ?? "").toUpperCase();
+    const target = (offering.school_code ?? "").toUpperCase();
+    const sameSchool = own !== "" && target !== "" && own === target;
+    return { allowed: sameSchool, isOwner: false, role };
   }
   if (role !== "faculty" && role !== "ta") {
     return { allowed: false, isOwner: false, role };

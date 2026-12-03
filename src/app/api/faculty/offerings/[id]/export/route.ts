@@ -12,6 +12,12 @@ import {
 } from "@/lib/academics/offeringData";
 import { computeCourseResult } from "@/lib/academics/results";
 
+/** Prevents spreadsheet formula injection when a cell starts with = + - @ or tab. */
+function sanitiseCell(value: unknown): string {
+  const text = value === null || value === undefined ? "" : String(value);
+  return /^[=+\-@\t\r]/.test(text) ? `'${text}` : text;
+}
+
 type Ctx = { params: Promise<{ id: string }> };
 
 /**
@@ -71,9 +77,9 @@ export async function GET(req: NextRequest, ctx: Ctx) {
       return mark.score ?? "";
     });
     return [
-      student.prn ?? "",
-      student.fullName,
-      student.email ?? "",
+      sanitiseCell(student.prn ?? ""),
+      sanitiseCell(student.fullName),
+      sanitiseCell(student.email ?? ""),
       student.section ?? offering.sectionLabel,
       ...cells,
       result.pct ?? "",

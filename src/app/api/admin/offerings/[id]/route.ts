@@ -56,7 +56,7 @@ export async function PATCH(req: NextRequest, ctx: Ctx) {
   if (Object.keys(update).length === 0) return jsonError("Nothing to update.");
 
   const { error } = await supabase.from("course_offerings").update(update).eq("id", id);
-  if (error) return jsonError(`Could not update offering: ${error.message}`, 500);
+  if (error) return jsonError("Could not update offering: ", 500);
 
   return NextResponse.json({ ok: true });
 }
@@ -89,7 +89,7 @@ export async function DELETE(req: NextRequest, ctx: Ctx) {
   }
 
   const { error } = await supabase.from("course_offerings").delete().eq("id", id);
-  if (error) return jsonError(`Could not delete offering: ${error.message}`, 500);
+  if (error) return jsonError("Could not delete offering: ", 500);
 
   return NextResponse.json({ ok: true });
 }

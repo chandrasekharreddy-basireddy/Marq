@@ -5,6 +5,12 @@ import { requireRoles, jsonError } from "@/lib/auth/guard";
 import { resolveOfferingAccess } from "@/lib/auth/offeringAccess";
 import { loadOffering, loadRoster } from "@/lib/academics/offeringData";
 
+/** Prevents spreadsheet formula injection when a cell starts with = + - @ or tab. */
+function sanitiseCell(value: unknown): string {
+  const text = value === null || value === undefined ? "" : String(value);
+  return /^[=+\-@\t\r]/.test(text) ? `'${text}` : text;
+}
+
 type Ctx = { params: Promise<{ id: string }> };
 
 /**

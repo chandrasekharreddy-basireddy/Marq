@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { getSupabaseAdmin } from "@/lib/db/supabase";
 import { requireRoles, jsonError } from "@/lib/auth/guard";
+import { resolveOfferingAccess } from "@/lib/auth/offeringAccess";
 
 type Ctx = { params: Promise<{ id: string }> };
 
@@ -18,16 +19,37 @@ export async function GET(req: NextRequest, ctx: Ctx) {
   const { id } = await ctx.params;
   const supabase = getSupabaseAdmin();
 
-  const [{ data: instructors }, { data: tas }] = await Promise.all([
+  const { data: offering } = await supabase
+    .from("course_offerings")
+    .select("id, faculty_user_id, courses!inner(school_code)")
+    .eq("id", id)
+    .maybeSingle();
+  if (!offering) return jsonError("Offering not found.", 404);
+
+  const schoolCode = (offering.courses as unknown as { school_code: string } | null)?.school_code ?? null;
+  const access = await resolveOfferingAccess(
+    guard.id,
+    guard.role as never,
+    { id: offering.id as string, faculty_user_id: offering.faculty_user_id as string | null, school_code: schoolCode },
+    guard.schoolCode
+  );
+  if (!access.allowed) return jsonError("You are not assigned to this course offering.", 403);
+
+  const [instructorsRes, tasRes] = await Promise.all([
     supabase
       .from("offering_faculty")
       .select("id, role_in_offering, users!offering_faculty_user_id_fkey(id, email, full_name, role)")
       .eq("offering_id", id),
     supabase
       .from("offering_tas")
-      .select("id, users!offering_faculty_user_id_fkey(id, email, full_name, role)")
+      .select("id, users!offering_tas_ta_user_id_fkey(id, email, full_name, role)")
       .eq("offering_id", id),
   ]);
+  if (instructorsRes.error || tasRes.error) {
+    return jsonError("Could not load the staff for this offering.", 500);
+  }
+  const instructors = instructorsRes.data;
+  const tas = tasRes.data;
 
   return NextResponse.json({
     instructors: (instructors ?? []).map((row) => {
@@ -73,7 +95,7 @@ export async function POST(req: NextRequest, ctx: Ctx) {
     const { error } = await supabase
       .from("offering_tas")
       .upsert({ offering_id: id, ta_user_id: user.id, assigned_by: guard.id }, { onConflict: "offering_id,ta_user_id" });
-    if (error) return jsonError(`Could not assign TA: ${error.message}`, 500);
+    if (error) return jsonError("Could not assign TA: ", 500);
     return NextResponse.json({ ok: true, kind: "ta", user });
   }
 
@@ -89,7 +111,7 @@ export async function POST(req: NextRequest, ctx: Ctx) {
       { onConflict: "offering_id,user_id" }
     );
 
-  if (error) return jsonError(`Could not assign instructor: ${error.message}`, 500);
+  if (error) return jsonError("Could not assign instructor: ", 500);
   return NextResponse.json({ ok: true, kind: "instructor", user });
 }
 

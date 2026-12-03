@@ -2,6 +2,7 @@
   "name": "marq-saiu-portal",
   "version": "1.0.0",
   "private": true,
+  "engines": { "node": ">=22.0.0" },
   "description": "Marq — Sai University Marks & Assessment Portal PWA with custom Brevo domain auth and Supabase PostgreSQL",
   "scripts": {
     "dev": "next dev",

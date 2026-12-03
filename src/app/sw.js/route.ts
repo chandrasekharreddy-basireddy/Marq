@@ -95,11 +95,22 @@ self.addEventListener("fetch", (event) => {
   // Navigations: network first, so a new deploy is picked up on the next load.
   if (req.mode === "navigate") {
     event.respondWith(
-      fetch(req).catch(() =>
-        new Response(
+      fetch(req)
+        .then((res) => {
+          // Keep one copy of the shell for offline launches.
+          if (res.ok) {
+            const clone = res.clone();
+            caches.open(STATIC_CACHE).then((c) => c.put("/shell", clone)).catch(() => undefined);
+          }
+          return res;
+        })
+        .catch(async () => {
+          const shell = await caches.match("/shell");
+          if (shell) return shell;
+          return new Response(
           "<!doctype html><meta charset=utf-8><title>Marq offline</title><body style=\\"font-family:system-ui;padding:40px;max-width:36rem;margin:auto\\"><h1 style=\\"font-size:20px\\">You are offline</h1><p style=\\"color:#666\\">Reconnect and reload to see your published marks.</p></body>",
-          { status: 503, headers: { "Content-Type": "text/html; charset=utf-8" } }
-        )
+          { status: 503, headers: { "Content-Type": "text/html; charset=utf-8" } });
+        })
       )
     );
     return;

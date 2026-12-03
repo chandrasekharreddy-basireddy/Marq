@@ -70,11 +70,14 @@ export async function POST(req: NextRequest) {
     .from("users")
     .update({ email_verified: true, last_login_at: new Date().toISOString(), updated_at: new Date().toISOString() })
     .eq("email", email)
-    .select("id, email, full_name, role, school_code")
+    .select("id, email, full_name, role, school_code, is_active")
     .single();
 
   if (userErr || !user) {
     return NextResponse.json({ error: "Account not found." }, { status: 404 });
+  }
+  if ((user as { is_active?: boolean }).is_active === false) {
+    return NextResponse.json({ error: "This account has been deactivated." }, { status: 403 });
   }
 
   // The email is now proven, so it is safe to attach a roster row.

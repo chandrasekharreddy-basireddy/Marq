@@ -3,17 +3,20 @@
 -- The role keeps its meaning; only the name changes, everywhere at once.
 -- ============================================================================
 
--- 1. Existing rows
+-- 1. Drop the old constraints first: updating to a value the current CHECK
+--    forbids fails with 23514 on any database that still has 'hod' rows.
+ALTER TABLE public.users DROP CONSTRAINT IF EXISTS users_role_check;
+ALTER TABLE public.staff_allowlist DROP CONSTRAINT IF EXISTS staff_allowlist_assigned_role_check;
+
+-- 2. Existing rows
 UPDATE public.users SET role = 'dean' WHERE role = 'hod';
 UPDATE public.staff_allowlist SET assigned_role = 'dean' WHERE assigned_role = 'hod';
 
--- 2. Constraints
-ALTER TABLE public.users DROP CONSTRAINT IF EXISTS users_role_check;
+-- 3. Re-add the constraints with the new value
 ALTER TABLE public.users
   ADD CONSTRAINT users_role_check
   CHECK (role IN ('student', 'ta', 'faculty', 'admin', 'dean', 'exam_cell'));
 
-ALTER TABLE public.staff_allowlist DROP CONSTRAINT IF EXISTS staff_allowlist_assigned_role_check;
 ALTER TABLE public.staff_allowlist
   ADD CONSTRAINT staff_allowlist_assigned_role_check
   CHECK (assigned_role IN ('ta', 'faculty', 'admin', 'dean', 'exam_cell'));

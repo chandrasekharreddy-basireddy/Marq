@@ -23,7 +23,8 @@ export async function GET(req: NextRequest) {
     .from("marks")
     .select("assessment_id, score, assessments!inner(id, max_marks, status)")
     .eq("student_id", student.id)
-    .eq("assessments.status", "published");
+    .eq("assessments.status", "published")
+    .eq("assessments.show_class_stats", true);
 
   const own = (ownMarks ?? []) as unknown as Array<{
     assessment_id: string;

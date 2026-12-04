@@ -247,7 +247,7 @@ export async function POST(req: NextRequest) {
   if (titles.length > 0) {
     const { data: existingAssessments, error: lookupErr } = await supabase
       .from("assessments")
-      .select("id, title, status, max_marks")
+      .select("id, title, status, workflow_state, max_marks")
       .eq("offering_id", offeringId)
       .in("title", titles);
 
@@ -255,11 +255,12 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Could not load existing assessments for this offering." }, { status: 500 });
     }
 
-    const existingByTitle = new Map<string, { id: string; status: string; max_marks: number }>();
+    const existingByTitle = new Map<string, { id: string; status: string; workflow_state: string; max_marks: number }>();
     for (const row of existingAssessments ?? []) {
       existingByTitle.set(row.title as string, {
         id: row.id as string,
         status: row.status as string,
+        workflow_state: (row.workflow_state as string) ?? "draft",
         max_marks: Number(row.max_marks),
       });
     }
@@ -275,7 +276,15 @@ export async function POST(req: NextRequest) {
     for (const col of parsed.assessmentColumns) {
       const existing = existingByTitle.get(col.title);
       if (existing) {
-        if (user.role === "ta" && existing.status === "published") {
+        if (["submitted", "approved", "published"].includes((existing.workflow_state as string) ?? "")) {
+        return NextResponse.json(
+          {
+            error: `${col.title} is ${existing.workflow_state}. Recall it before re-uploading marks for it.`,
+          },
+          { status: 409 }
+        );
+      }
+      if (user.role === "ta" && existing.status === "published") {
           return NextResponse.json(
             { error: `Assessment '${col.title}' is already published. Only faculty or admin can modify published marks.` },
             { status: 403 }

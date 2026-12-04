@@ -71,7 +71,9 @@ export function parseAttendanceNumbers(values: Record<string, string>): Attendan
 
   if (classesHeld !== null && classesHeld <= 0) classesHeld = null;
   if (classesAttended !== null && (classesAttended < 0 || (classesHeld !== null && classesAttended > classesHeld))) {
-    classesAttended = classesHeld; // a data-entry overshoot should not read as >100%
+    // Negative or over-counted values are data-entry errors: drop the count so
+    // the percentage comes from the sheet instead of silently reading 100%.
+    classesAttended = null;
   }
 
   if (pct === null && classesHeld !== null && classesAttended !== null) {

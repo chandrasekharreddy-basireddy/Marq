@@ -29,7 +29,7 @@ export async function GET(req: NextRequest) {
 
 /** POST /api/notifications — mark one, several, or all as read. */
 export async function POST(req: NextRequest) {
-  const guard = await requireRoles(req, []);
+  const guard = await requireRoles(req, ALL_ROLES);
   if (guard instanceof NextResponse) return guard;
 
   const body = (await req.json().catch(() => ({}))) as { ids?: string[]; all?: boolean };

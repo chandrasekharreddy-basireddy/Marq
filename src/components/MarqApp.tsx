@@ -290,9 +290,21 @@ export function MarqApp() {
               role={activeUser.role}
             />
           )}
+          {/* Oversight roles get the marks review queue as well: approval and
+              publication live there, not in the administration console. */}
           {(activeUser.role === "admin" ||
             activeUser.role === "dean" ||
-            activeUser.role === "exam_cell") && <AdminPortal demoMode={demoMode} />}
+            activeUser.role === "exam_cell") && (
+            <>
+              <FacultyPortal
+                demoMode={demoMode}
+                role={activeUser.role}
+              />
+              <div className="mt-10 border-t border-line pt-8">
+                <AdminPortal demoMode={demoMode} />
+              </div>
+            </>
+          )}
         </main>
 
         <footer className="no-print hidden border-t border-line bg-surface px-6 py-4 text-xs text-ink-muted lg:block">

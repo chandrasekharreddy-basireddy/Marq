@@ -9,6 +9,7 @@ import {
   buildResultCourses,
   loadAssessments,
   loadMarks,
+  loadOffering,
   loadRoster,
 } from "@/lib/academics/offeringData";
 import { computeCourseResult, computeSemesterResults } from "@/lib/academics/results";
@@ -38,6 +39,8 @@ function recheckWindowDays(): number {
 const TRANSITIONS: Record<string, string[]> = {
   "faculty:draft": ["submitted"],
   "faculty:submitted": ["draft"],
+  "faculty:rejected": ["draft"],
+  "ta:rejected": ["draft"],
   "ta:draft": ["submitted"],
   "ta:submitted": ["draft"],
   "dean:submitted": ["approved", "rejected"],
@@ -148,7 +151,7 @@ export async function POST(req: NextRequest) {
     patch.published_by = user.id;
     patch.recheck_closes_at = closes;
   }
-  if (parsed.data.action === "approved" || parsed.data.action === "rejected") {
+  if (parsed.data.action === "approved") {
     patch.status = "draft";
   }
 
@@ -186,15 +189,9 @@ async function snapshotResults(offeringId: string, semester: string, actorId: st
       loadAssessments(supabase, offeringId),
     ]);
     const marks = await loadMarks(supabase, assessments.map((a) => a.id));
-    const offering = {
-      id: offeringId,
-      semester,
-      sectionLabel: "",
-      sectionKind: "theory",
-      facultyUserId: null,
-      course: { id: "", code: "", title: "", schoolCode: "", credits: 0, courseType: "core" as const },
-    };
-    const perStudent = buildResultCourses(offering, roster, assessments, marks, { publishedOnly: true });
+    const context = await loadOffering(supabase, offeringId);
+    if (!context) return;
+    const perStudent = buildResultCourses(context, roster, assessments, marks, { publishedOnly: true });
 
     const rows = perStudent.map(({ student, course }) => {
       const result = computeCourseResult(course);

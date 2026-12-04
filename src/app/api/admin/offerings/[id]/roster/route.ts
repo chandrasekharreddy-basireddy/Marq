@@ -56,7 +56,7 @@ export async function POST(req: NextRequest, ctx: Ctx) {
 
   const { data: offering } = await supabase
     .from("course_offerings")
-    .select("id, semester, section_label, courses!inner(id, code, title, school_code)")
+    .select("id, semester, section_label, section_kind, courses!inner(id, code, title, school_code)")
     .eq("id", offeringId)
     .maybeSingle();
 
@@ -187,8 +187,9 @@ export async function POST(req: NextRequest, ctx: Ctx) {
       application_no: row.applicationNo,
       provisional_no: row.provisionalNo,
       prn: row.prn,
-      theory_section: row.section,
-      lab_section: row.section,
+      // A lab import must not overwrite the theory section (and vice versa).
+      theory_section: offering.section_kind === "theory" ? row.section : null,
+      lab_section: offering.section_kind === "lab" ? row.section : null,
     }));
 
     const { data: inserted, error } = await supabase

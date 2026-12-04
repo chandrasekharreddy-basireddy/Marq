@@ -22,6 +22,9 @@ export async function GET(req: NextRequest) {
   const user = guard;
 
   const supabase = getSupabaseAdmin();
+  if (user.role === "dean" && !user.schoolCode) {
+    return jsonError("Your account has no school assigned. Ask an administrator.", 403);
+  }
   const schoolFilter = user.role === "dean" ? user.schoolCode : null;
 
   let query = supabase

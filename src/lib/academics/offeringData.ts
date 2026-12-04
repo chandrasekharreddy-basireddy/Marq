@@ -123,11 +123,12 @@ export interface MarkCell {
 }
 
 export async function loadAssessments(supabase: Supabase, offeringId: string): Promise<OfferingAssessment[]> {
-  const { data } = await supabase
+  const { data, error } = await supabase
     .from("assessments")
     .select("id, title, max_marks, weightage_pct, status, workflow_state, submission_deadline, published_at, recheck_closes_at, created_at")
     .eq("offering_id", offeringId)
     .order("created_at");
+  if (error) throw new Error("Could not load assessments.");
 
   return (data ?? []).map((row) => ({
     id: row.id as string,

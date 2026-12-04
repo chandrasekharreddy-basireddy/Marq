@@ -21,7 +21,9 @@ export function getSessionCookieName(): string {
 }
 
 export function getClientIp(req: NextRequest): string {
-  const vercelIp = req.headers.get("x-vercel-forwarded-for") || req.headers.get("cf-connecting-ip") || req.headers.get("x-real-ip");
+  // Only platform-set values: cf-connecting-ip and x-real-ip are spoofable and
+  // let a caller rotate the rate-limit bucket.
+  const vercelIp = req.headers.get("x-vercel-forwarded-for");
   if (vercelIp) return vercelIp.split(",")[0].trim().slice(0, 64);
   const fwd = req.headers.get("x-forwarded-for");
   if (fwd) {
@@ -39,7 +41,9 @@ export function verifyCsrfOrigin(req: NextRequest): boolean {
   if (process.env.APP_URL) {
     try { allowed.add(new URL(process.env.APP_URL).origin); } catch {}
   }
-  const host = req.headers.get("x-forwarded-host") || req.headers.get("host");
+  // x-forwarded-host is client-controlled; only a same-origin Host header is
+  // trustworthy, and only outside production (Vercel sets it itself).
+  const host = process.env.NODE_ENV === "production" ? null : req.headers.get("host");
   if (host) {
     const proto = process.env.NODE_ENV === "production" ? "https" : (req.headers.get("x-forwarded-proto") || "http");
     allowed.add(`${proto}://${host}`);

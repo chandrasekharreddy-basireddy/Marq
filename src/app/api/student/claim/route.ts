@@ -83,7 +83,9 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  if (row.email && row.email.toLowerCase() !== guard.email.toLowerCase()) {
+  // A roster row with no email cannot be proven to belong to this account —
+  // PRNs are sequential, so guessing one must not expose another student's marks.
+  if (!row.email || row.email.toLowerCase() !== guard.email.toLowerCase()) {
     await logSecurityEvent(guard.id, "STUDENT_CLAIM_EMAIL_MISMATCH", `prn:${value}`, getClientIp(req));
     return NextResponse.json(
       { error: "That PRN is registered to a different email address. Contact the exam cell." },

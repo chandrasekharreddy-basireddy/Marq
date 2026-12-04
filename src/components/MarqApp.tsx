@@ -36,12 +36,21 @@ export function MarqApp() {
   const [demoRole, setDemoRole] = useState<Role>("student");
   const [academicYear, setAcademicYear] = useState("2026-27");
   const [user, setUser] = useState<CurrentUser | null>(null);
+  const [sessionError, setSessionError] = useState<string | null>(null);
 
   const fetchSession = useCallback(async () => {
     setLoading(true);
     try {
       const res = await fetch("/api/auth/me", { cache: "no-store" });
-      const data = await res.json();
+      if (!res.ok) {
+        // A 5xx is not "signed out"; leave the session alone rather than bounce.
+        if (res.status >= 500) {
+          setUser(null);
+          setSessionError("We could not verify your session. Refresh to try again.");
+          return;
+        }
+      }
+      const data = await res.json().catch(() => ({}));
       setDemoMode(Boolean(data.demoMode));
       setUser(data.user ?? null);
     } catch {
@@ -167,7 +176,7 @@ export function MarqApp() {
                       onClick={() => setDemoRole(r)}
                       className={`rounded-md px-2 py-1.5 text-xs font-semibold capitalize transition ${
                         demoRole === r
-                          ? "bg-surface text-navy-deep"
+                          ? "bg-academic text-white"
                           : "bg-white/10 text-slate-200 hover:bg-white/20"
                       }`}
                     >

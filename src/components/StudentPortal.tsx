@@ -320,6 +320,9 @@ export function StudentPortal({ demoMode, userId }: StudentPortalProps) {
       setRecheckReason("");
       setSelectedMark(null);
       setRecheckStatus("Recheck request submitted and logged.");
+    } else {
+      const d = await res.json().catch(() => ({}));
+      setRecheckStatus((d as { error?: string }).error || "Could not submit the recheck.");
     }
   };
 
@@ -677,7 +680,7 @@ export function StudentPortal({ demoMode, userId }: StudentPortalProps) {
       )}
 
       {/* Mobile Native Bottom Navigation Bar */}
-      <nav className="no-print fixed bottom-0 left-0 right-0 z-40 flex h-16 items-stretch justify-around border-t border-line bg-white/95 backdrop-blur-md md:hidden">
+      <nav className="no-print fixed bottom-0 left-0 right-0 z-40 flex h-16 items-stretch justify-around border-t border-line bg-surface/95 backdrop-blur-md md:hidden">
         {TABS.map((t) => (
           <button
             key={t.id}

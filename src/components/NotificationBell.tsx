@@ -54,7 +54,7 @@ export function NotificationBell({ demoMode }: { demoMode: boolean }) {
     <div className="relative">
       <button
         onClick={() => setOpen((v) => !v)}
-        className="relative rounded-md p-1.5 text-slate-300 hover:bg-white/10"
+        className="relative rounded-md p-1.5 text-ink-muted hover:bg-white/10"
         aria-label="Notifications"
       >
         <Bell className="h-4 w-4" />

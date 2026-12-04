@@ -8,7 +8,7 @@ import { DEFAULT_CUTOFFS, GradeCutoffs, OFFICIAL_GRADE_POINTS } from "@/lib/acad
  * No demo numbers, no hardcoded semesters.
  */
 
-export type AttendanceStatus = "present" | "absent" | "exempt" | "pending";
+export type AttendanceStatus = "present" | "absent" | "exempt" | "pending" | "withheld";
 export type CourseType = "core" | "lab" | "elective_eta" | "open_elective";
 
 export interface ResultMark {

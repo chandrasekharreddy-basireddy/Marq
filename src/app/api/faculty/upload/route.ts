@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getClientIp, getSessionUser, logSecurityEvent, verifyCsrfOrigin } from "@/lib/auth/session";
+import { checkRateLimit, getClientIp, getSessionUser, logSecurityEvent, verifyCsrfOrigin } from "@/lib/auth/session";
 import { getSupabaseAdmin, isDemoMode } from "@/lib/db/supabase";
 import { parseMarksheetBuffer } from "@/lib/parser/sheetParser";
 import { isAttendanceWorkbook, parseAttendanceBuffer } from "@/lib/parser/attendanceParser";
@@ -88,6 +88,9 @@ export async function POST(req: NextRequest) {
 
   if (!demo) {
     user = await getSessionUser();
+    if (user && !(await checkRateLimit(`upload:${user.id}`, 20, 60))) {
+      return NextResponse.json({ error: "Too many uploads. Wait a minute and try again." }, { status: 429 });
+    }
     if (!user || (user.role !== "ta" && user.role !== "faculty" && user.role !== "admin")) {
       return NextResponse.json({ error: "TA, Faculty, or Admin authentication required." }, { status: 403 });
     }

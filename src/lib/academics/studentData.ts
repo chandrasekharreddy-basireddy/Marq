@@ -33,6 +33,7 @@ export async function resolveStudent(
         .from("students")
         .select("id, prn, provisional_no, application_no, full_name, school_code, email")
         .eq("email", email.toLowerCase())
+        .is("user_id", null)
         .maybeSingle()
     ).data;
 

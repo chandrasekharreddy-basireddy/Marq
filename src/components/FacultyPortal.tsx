@@ -98,6 +98,10 @@ export function FacultyPortal({ demoMode, isTa = false, role = "faculty" }: Facu
   }, [demoMode, selectedOffering]);
 
   const handleFilePick = async (file: File) => {
+    if (demoMode) {
+      setErrorMsg("Uploads are disabled in demo mode. Sign in with a real account to try this.");
+      return;
+    }
     setSelectedFile(file);
     setErrorMsg(null);
     setStatusMsg(null);
@@ -658,6 +662,8 @@ export function FacultyPortal({ demoMode, isTa = false, role = "faculty" }: Facu
                   Update Score
                 </button>
                 <button
+                  disabled={isTa}
+                  title={isTa ? "Faculty only" : undefined}
                   onClick={() => resolveRecheck(t.id, false)}
                   className="rounded border border-line bg-surface px-2.5 py-1.5 font-semibold text-ink sm:col-span-2"
                 >

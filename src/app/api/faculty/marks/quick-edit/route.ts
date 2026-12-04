@@ -40,12 +40,20 @@ export async function POST(req: NextRequest) {
   const supabase = getSupabaseAdmin();
   const { data: markRow } = await supabase
     .from("marks")
-    .select("id, score, assessments!inner(max_marks, course_offerings!inner(id, faculty_user_id, semester))")
+    .select("id, score, assessments!inner(max_marks, workflow_state, course_offerings!inner(id, faculty_user_id, semester))")
     .eq("id", parsed.data.markId)
     .maybeSingle();
 
   if (!markRow) {
     return NextResponse.json({ error: "Mark record not found." }, { status: 404 });
+  }
+
+  const lockedState = (markRow.assessments as unknown as { workflow_state?: string }).workflow_state;
+  if (lockedState && ["submitted", "approved", "published"].includes(lockedState)) {
+    return NextResponse.json(
+      { error: "These marks are with the Dean or already published. Recall them before editing." },
+      { status: 409 }
+    );
   }
 
   const assess = markRow.assessments as unknown as {

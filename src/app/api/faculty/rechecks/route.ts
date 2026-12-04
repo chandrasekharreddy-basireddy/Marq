@@ -16,7 +16,10 @@ export async function GET(req: NextRequest) {
   const supabase = getSupabaseAdmin();
 
   let offeringIds: string[] | null = null;
-  if (guard.role === "faculty" || guard.role === "ta") {
+  if (guard.role === "dean" && !guard.schoolCode) {
+    return NextResponse.json({ tickets: [] });
+  }
+  if (guard.role === "faculty" || guard.role === "ta" || guard.role === "dean") {
     offeringIds = await offeringIdsForUser(guard.id, guard.role as never);
     if (!offeringIds || offeringIds.length === 0) {
       return NextResponse.json({ tickets: [] });

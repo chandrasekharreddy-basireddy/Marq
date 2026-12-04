@@ -280,6 +280,8 @@ async function notifyStudents(
     title: `${assessmentTitle} published`,
     body: `${course} — your marks are in the ledger.`,
     link: "/",
+    // One publish must never consume the day's Brevo allowance.
+    maxEmails: 100,
     email: (user) =>
       marksPublishedEmail({
         name: user.fullName,

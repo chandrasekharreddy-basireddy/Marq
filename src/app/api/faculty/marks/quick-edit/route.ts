@@ -40,7 +40,7 @@ export async function POST(req: NextRequest) {
   const supabase = getSupabaseAdmin();
   const { data: markRow } = await supabase
     .from("marks")
-    .select("id, score, assessments!inner(max_marks, workflow_state, course_offerings!inner(id, faculty_user_id, semester))")
+    .select("id, score, assessments!inner(max_marks, workflow_state, submission_deadline, course_offerings!inner(id, faculty_user_id, semester))")
     .eq("id", parsed.data.markId)
     .maybeSingle();
 
@@ -48,6 +48,13 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Mark record not found." }, { status: 404 });
   }
 
+  const deadline = (markRow.assessments as unknown as { submission_deadline?: string | null }).submission_deadline;
+  if (deadline && new Date(deadline).getTime() < Date.now()) {
+    return NextResponse.json(
+      { error: "The submission window for this assessment has closed." },
+      { status: 423 }
+    );
+  }
   const lockedState = (markRow.assessments as unknown as { workflow_state?: string }).workflow_state;
   if (lockedState && ["submitted", "approved", "published"].includes(lockedState)) {
     return NextResponse.json(

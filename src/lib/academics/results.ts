@@ -86,8 +86,10 @@ function gradeFor(pct: number, cutoffs: GradeCutoffs): string {
  * for sheets uploaded straight from Excel.
  */
 function weightOf(mark: ResultMark, allZeroWeights: boolean): number {
-  if (!allZeroWeights && mark.weightagePct > 0) return mark.weightagePct;
-  return mark.maxMarks > 0 ? mark.maxMarks : 1;
+  if (allZeroWeights) return mark.maxMarks > 0 ? mark.maxMarks : 1;
+  // Some assessments carry a weight: a 0 on the others means "not weighted",
+  // not "weight it by its maximum" — mixing the two distorted percentages.
+  return mark.weightagePct > 0 ? mark.weightagePct : 0;
 }
 
 export function computeCourseResult(course: ResultCourse): CourseResult {
@@ -101,8 +103,9 @@ export function computeCourseResult(course: ResultCourse): CourseResult {
 
   for (const mark of course.marks) {
     // EXEMPT work is not graded and must not count against the student.
-    if (mark.attendanceStatus === "exempt") continue;
+    if (mark.attendanceStatus === "exempt" || mark.attendanceStatus === "withheld") continue;
     const weight = weightOf(mark, allZeroWeights);
+    if (weight <= 0) continue;
     totalWeight += weight;
 
     const isGraded =

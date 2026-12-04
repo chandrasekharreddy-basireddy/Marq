@@ -158,19 +158,25 @@ export function FacultyPortal({ demoMode, isTa = false, role = "faculty" }: Facu
     }
   };
 
-  // DRAFT -> SUBMITTED -> APPROVED -> PUBLISHED. Each role sees only its own step.
-  const nextStep = (
-    state: string
-  ): { action: "submitted" | "approved" | "published" | "draft"; label: string } | null => {
-    if ((role === "faculty" || role === "ta") && state === "draft") return { action: "submitted", label: "Submit for approval" };
-    if ((role === "faculty" || role === "ta") && state === "submitted") return { action: "draft", label: "Recall" };
-    if ((role === "dean" || role === "admin") && state === "submitted") return { action: "approved", label: "Approve" };
-    if ((role === "exam_cell" || role === "admin") && state === "approved") return { action: "published", label: "Publish to students" };
-    if ((role === "exam_cell" || role === "admin") && state === "published") return { action: "approved", label: "Unpublish" };
-    return null;
+  // DRAFT -> SUBMITTED -> APPROVED -> PUBLISHED. Each role sees only its own steps.
+  type Step = { action: "submitted" | "approved" | "published" | "draft" | "rejected"; label: string };
+  const nextSteps = (state: string): Step[] => {
+    if ((role === "faculty" || role === "ta") && state === "draft") return [{ action: "submitted", label: "Submit for approval" }];
+    if ((role === "faculty" || role === "ta") && state === "submitted") return [{ action: "draft", label: "Recall" }];
+    if ((role === "faculty" || role === "ta") && state === "rejected") return [{ action: "draft", label: "Reopen draft" }];
+    if ((role === "dean" || role === "admin") && state === "submitted") {
+      return [
+        { action: "approved", label: "Approve" },
+        { action: "rejected", label: "Reject" },
+      ];
+    }
+    if ((role === "dean" || role === "admin") && state === "approved") return [{ action: "rejected", label: "Reject" }];
+    if ((role === "exam_cell" || role === "admin") && state === "approved") return [{ action: "published", label: "Publish to students" }];
+    if ((role === "exam_cell" || role === "admin") && state === "published") return [{ action: "approved", label: "Unpublish" }];
+    return [];
   };
 
-  const transition = async (assessmentId: string, action: "submitted" | "approved" | "published" | "draft") => {
+  const transition = async (assessmentId: string, action: "submitted" | "approved" | "published" | "draft" | "rejected") => {
     if (!demoMode) {
       const res = await fetch("/api/faculty/publish", {
         method: "POST",
@@ -597,21 +603,34 @@ export function FacultyPortal({ demoMode, isTa = false, role = "faculty" }: Facu
                           : "Draft"}
                   </span>
                   {(() => {
-                    const step = nextStep(item.workflowState ?? (item.status === "published" ? "published" : "draft"));
-                    if (!step) {
+                    const steps = nextSteps(item.workflowState ?? (item.status === "published" ? "published" : "draft"));
+                    if (steps.length === 0) {
                       return (
                         <span className="rounded-md border border-line px-3 py-1 text-xs text-ink-muted">
-                          {item.workflowState === "submitted" ? "With the Dean" : item.workflowState === "approved" ? "With the exam cell" : "Locked"}
+                          {item.workflowState === "submitted"
+                            ? "With the Dean"
+                            : item.workflowState === "approved"
+                              ? "With the exam cell"
+                              : "Locked"}
                         </span>
                       );
                     }
                     return (
-                      <button
-                        onClick={() => transition(item.assessmentId, step.action)}
-                        className="rounded-md border border-line px-3 py-1 text-xs font-semibold text-ink hover:bg-cream"
-                      >
-                        {step.label}
-                      </button>
+                      <div className="flex gap-2">
+                        {steps.map((step) => (
+                          <button
+                            key={step.action}
+                            onClick={() => transition(item.assessmentId, step.action)}
+                            className={`rounded-md border px-3 py-1 text-xs font-semibold ${
+                              step.action === "rejected"
+                                ? "border-crimson/40 text-crimson hover:bg-crimson/5"
+                                : "border-line text-ink hover:bg-cream"
+                            }`}
+                          >
+                            {step.label}
+                          </button>
+                        ))}
+                      </div>
                     );
                   })()}
                 </div>

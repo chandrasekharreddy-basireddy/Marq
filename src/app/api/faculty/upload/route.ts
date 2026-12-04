@@ -223,6 +223,22 @@ export async function POST(req: NextRequest) {
   const denied = await assertOfferingUploadAccess(supabase, user, offering);
   if (denied) return denied;
 
+  // A closed submission window must refuse the write, not just look closed.
+  const { data: closedAssessments } = await supabase
+    .from("assessments")
+    .select("title, submission_deadline, workflow_state")
+    .eq("offering_id", offeringId)
+    .lt("submission_deadline", new Date().toISOString());
+  const stillOpen = (closedAssessments ?? []).filter((a) => a.workflow_state === "draft");
+  if (stillOpen.length > 0) {
+    return NextResponse.json(
+      {
+        error: `The submission window closed for ${stillOpen.map((a) => a.title).join(", ")}. Ask the exam cell to reopen it.`,
+      },
+      { status: 423 }
+    );
+  }
+
   // SECURITY FIX (Audit High #3): Block TAs from modifying already-published assessments.
   // One lookup for every column and one batched insert for the new ones (was one query per column).
   const assessmentMap = new Map<string, { id: string; maxMarks: number }>();

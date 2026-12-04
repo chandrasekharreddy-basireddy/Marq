@@ -139,7 +139,7 @@ export async function POST(req: NextRequest) {
     const supabase = getSupabaseAdmin();
     const { data: offering } = await supabase
       .from("course_offerings")
-      .select("id, faculty_user_id, semester")
+      .select("id, faculty_user_id, semester, section_label")
       .eq("id", offeringId)
       .maybeSingle();
     if (!offering) return NextResponse.json({ error: "Course offering not found." }, { status: 404 });
@@ -209,7 +209,7 @@ export async function POST(req: NextRequest) {
   const supabase = getSupabaseAdmin();
   const { data: offering } = await supabase
     .from("course_offerings")
-    .select("id, faculty_user_id, semester")
+    .select("id, faculty_user_id, semester, section_label")
     .eq("id", offeringId)
     .maybeSingle();
 
@@ -373,6 +373,20 @@ export async function POST(req: NextRequest) {
     skippedOutOfRange,
   });
 
+  // A sheet headed "Section 4" uploaded into "Theory Sec 1" matches by PRN and
+  // will silently enrol the wrong class. Say so rather than let it through.
+  const sectionInName = file.name.match(/sec(?:tion)?[\s_-]*(\d+)/i)?.[1] ?? null;
+  const sectionInOffering = offering.section_label?.match(/sec(?:tion)?[\s_-]*(\d+)/i)?.[1] ?? null;
+  const warnings = [...parsed.warnings];
+  if (sectionInName && sectionInOffering && sectionInName !== sectionInOffering) {
+    warnings.unshift(
+      `This file looks like Section ${sectionInName}, but ${offering.section_label} is Section ${sectionInOffering}. Students are matched by PRN, so the wrong class can be imported.`
+    );
+  }
+  if (matchedRows === 0) {
+    warnings.unshift("No row matched an enrolled student — nothing was written. Check the PRN column.");
+  }
+
   const summary = {
     matchedRows,
     unmatchedRows,
@@ -392,7 +406,7 @@ export async function POST(req: NextRequest) {
         error: `Saved ${updatedCells} of ${markRows.length} mark cells. ${failedBatches.length} batch(es) failed — re-upload the sheet to complete it.`,
         detail: failedBatches[0],
         summary,
-        warnings: parsed.warnings,
+        warnings,
       },
       { status: 502 }
     );
@@ -402,6 +416,6 @@ export async function POST(req: NextRequest) {
     ok: true,
     committed: true,
     summary,
-    warnings: parsed.warnings,
+    warnings,
   });
 }

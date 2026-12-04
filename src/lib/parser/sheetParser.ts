@@ -72,6 +72,18 @@ const IGNORE_HEADERS = new Set([
   "grade",
   "letter grade",
   "status",
+  // Ordinal and summary columns: a "Rank" of 1 must not read as 1 out of 100.
+  "rank",
+  "ranking",
+  "position",
+  "serial",
+  "serial no",
+  "serial number",
+  "total",
+  "grand total",
+  "total marks",
+  "average",
+  "mean",
 ]);
 
 function norm(v: unknown): string {
@@ -86,17 +98,22 @@ function matchesAny(header: string, aliases: string[]): boolean {
   return aliases.some((a) => h === a || h.includes(a));
 }
 
-function parseMaxMarksFromHeader(header: string): { cleanTitle: string; maxMarks: number } {
+function parseMaxMarksFromHeader(header: string): {
+  cleanTitle: string;
+  maxMarks: number;
+  /** False when the header carried no (max) marker and 100 is only a guess. */
+  explicit: boolean;
+} {
   // Matches patterns like "Mid-Sem (30)", "Lab 1 / 10", "Quiz 2 [15]", "Total - 100"
   const m = header.match(/(?:[\(\[]\s*(\d+(?:\.\d+)?)\s*(?:marks|m|pts)?\s*[\)\]]|(?:\/|max\s*)\s*(\d+(?:\.\d+)?)\s*(?:marks|m|pts)?)$/i);
   if (m) {
     const val = parseFloat(m[1] || m[2]);
     if (Number.isFinite(val) && val > 0 && val <= 500) {
       const cleanTitle = header.replace(m[0], "").trim() || header.trim();
-      return { cleanTitle, maxMarks: val };
+      return { cleanTitle, maxMarks: val, explicit: true };
     }
   }
-  return { cleanTitle: header.trim(), maxMarks: 100 };
+  return { cleanTitle: header.trim(), maxMarks: 100, explicit: false };
 }
 
 export function parseScoreValue(
@@ -210,7 +227,7 @@ export function parseMarksheetBuffer(
   let emailCol = -1;
   let nameCol = -1;
   let sectionCol = -1;
-  const assessmentCols: Array<{ index: number; title: string; maxMarks: number }> = [];
+  const assessmentCols: Array<{ index: number; title: string; maxMarks: number; explicit: boolean }> = [];
 
   rawHeaders.forEach((h, idx) => {
     const n = norm(h);
@@ -228,10 +245,32 @@ export function parseMarksheetBuffer(
     } else if (sectionCol === -1 && matchesAny(n, IDENTITY_ALIASES.section)) {
       sectionCol = idx;
     } else {
-      const { cleanTitle, maxMarks } = parseMaxMarksFromHeader(h);
-      assessmentCols.push({ index: idx, title: cleanTitle, maxMarks });
+      const { cleanTitle, maxMarks, explicit } = parseMaxMarksFromHeader(h);
+      assessmentCols.push({ index: idx, title: cleanTitle, maxMarks, explicit });
     }
   });
+
+  // A column with no "(max)" marker used to be assumed out of 100, so a quiz
+  // marked out of 30 read as 24% and graded F. Infer from the highest score.
+  const LADDER = [5, 10, 15, 20, 25, 30, 40, 50, 60, 70, 80, 90, 100];
+  for (const col of assessmentCols) {
+    if (col.explicit) continue;
+    let highest = 0;
+    for (let r = headerRowIndex + 1; r < matrix.length; r++) {
+      const cell = String((matrix[r] || [])[col.index] ?? "").trim().replace(/%$/, "");
+      const value = Number(cell);
+      if (cell !== "" && Number.isFinite(value) && value > highest) highest = value;
+    }
+    if (highest > 0 && highest <= 100) {
+      const inferred = LADDER.find((step) => step >= highest) ?? 100;
+      if (inferred !== col.maxMarks) {
+        col.maxMarks = inferred;
+        warnings.push(
+          `${col.title}: no (max) marker in the header — assumed ${inferred} marks from the highest score (${highest}).`
+        );
+      }
+    }
+  }
 
   if (assessmentCols.length === 0 && !options.allowZeroAssessments) {
     throw new Error("Could not detect any assessment/marks columns in the uploaded sheet.");

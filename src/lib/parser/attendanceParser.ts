@@ -30,7 +30,7 @@ const ATTENDANCE_HEADER_SIGNALS = [
 ];
 
 const ID_HEADERS = {
-  prn: ["prn", "roll no", "roll number", "reg no", "registration no"],
+  prn: ["prn", "roll no", "roll number", "reg no", "registration no", "id"],
   provisional: ["provisional", "prov no", "provisional no"],
   application: ["application", "app no", "application no"],
   email: ["email", "e-mail", "mail"],
@@ -43,9 +43,13 @@ function norm(v: unknown): string {
   return String(v ?? "").trim().toLowerCase().replace(/\s+/g, " ");
 }
 
+const EXACT_ONLY = new Set(["id", "prn"]);
+
 function matchAlias(h: string, list: string[]): boolean {
   const n = norm(h);
-  return list.some((a) => n === a || n.includes(a));
+  return list.some((a) =>
+    EXACT_ONLY.has(a) ? n === a || n.startsWith(`${a} `) || n.endsWith(` ${a}`) : n === a || n.includes(a)
+  );
 }
 
 export function isAttendanceWorkbook(buffer: ArrayBuffer | Buffer, filename: string): boolean {

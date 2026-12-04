@@ -51,13 +51,23 @@ function findColumn(values: Record<string, string>, patterns: RegExp[]): string 
  * "attendance %" pattern, and "held" before "attended".
  */
 export function parseAttendanceNumbers(values: Record<string, string>): AttendanceNumbers {
-  const heldCol = findColumn(values, [/held/, /^total classes/, /sessions/]);
-  const attendedCol = findColumn(values, [/attended/, /^present/, /^att\b/]);
+  const heldCol = findColumn(values, [/held/, /^total classes/, /sessions/, /^total$/]);
+  const attendedCol = findColumn(values, [/attended/, /present/, /^att\b/]);
+  const absentCol = findColumn(values, [/absent/]);
   const pctCol = findColumn(values, [/%/, /percent/, /^attendance$/]);
 
   let classesHeld = heldCol ? toNumber(values[heldCol]) : null;
   let classesAttended = attendedCol && attendedCol !== heldCol ? toNumber(values[attendedCol]) : null;
   let pct = pctCol && pctCol !== heldCol && pctCol !== attendedCol ? toNumber(values[pctCol]) : null;
+
+  // "Days absent" + "Days present" is the common Indian format: derive the total.
+  const classesAbsent = absentCol ? toNumber(values[absentCol]) : null;
+  if (classesHeld === null && classesAttended !== null && classesAbsent !== null) {
+    classesHeld = classesAttended + classesAbsent;
+  }
+  if (classesAttended === null && classesHeld !== null && classesAbsent !== null) {
+    classesAttended = Math.max(0, classesHeld - classesAbsent);
+  }
 
   if (classesHeld !== null && classesHeld <= 0) classesHeld = null;
   if (classesAttended !== null && (classesAttended < 0 || (classesHeld !== null && classesAttended > classesHeld))) {

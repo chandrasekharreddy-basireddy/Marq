@@ -47,7 +47,7 @@ export interface ParseMarksheetResult {
 }
 
 const IDENTITY_ALIASES = {
-  prn: ["prn", "permanent reg", "reg no", "registration no", "roll no", "roll number", "university id"],
+  prn: ["prn", "permanent reg", "reg no", "registration no", "roll no", "roll number", "university id", "id"],
   provisional: ["provisional", "prov no", "prov id", "provisional no", "provisional id"],
   application: ["application", "app no", "application no", "app id", "appl no"],
   email: ["email", "e-mail", "mail", "saiu email", "student email"],
@@ -86,6 +86,19 @@ const IGNORE_HEADERS = new Set([
   "mean",
 ]);
 
+// Headers that describe a computed total rather than an assessment.
+const IGNORE_PATTERNS = [
+  /^internal marks?\b/,
+  /^final marks?\b/,
+  /^grand total\b/,
+  /^overall\b/,
+  /^result\b/,
+];
+
+function isIgnoredHeader(n: string): boolean {
+  return IGNORE_HEADERS.has(n) || IGNORE_PATTERNS.some((rx) => rx.test(n));
+}
+
 function norm(v: unknown): string {
   return String(v ?? "")
     .trim()
@@ -93,9 +106,15 @@ function norm(v: unknown): string {
     .replace(/\s+/g, " ");
 }
 
+// Aliases short enough to appear inside unrelated words ("id" is inside
+// "mid-term") must match the whole header, never a substring.
+const EXACT_ONLY = new Set(["id", "prn"]);
+
 function matchesAny(header: string, aliases: string[]): boolean {
   const h = norm(header);
-  return aliases.some((a) => h === a || h.includes(a));
+  return aliases.some((a) =>
+    EXACT_ONLY.has(a) ? h === a || h.startsWith(`${a} `) || h.endsWith(` ${a}`) : h === a || h.includes(a)
+  );
 }
 
 function parseMaxMarksFromHeader(header: string): {
@@ -105,6 +124,14 @@ function parseMaxMarksFromHeader(header: string): {
   explicit: boolean;
 } {
   // Matches patterns like "Mid-Sem (30)", "Lab 1 / 10", "Quiz 2 [15]", "Total - 100"
+  const outOf = header.match(/out\s*of\s*(\d+(?:\.\d+)?)/i);
+  if (outOf) {
+    const val = parseFloat(outOf[1]);
+    if (Number.isFinite(val) && val > 0 && val <= 500) {
+      const cleanTitle = header.replace(outOf[0], "").replace(/[\(\[]\s*marks?\s*[\)\]]/i, "").trim() || header.trim();
+      return { cleanTitle, maxMarks: val, explicit: true };
+    }
+  }
   const m = header.match(/(?:[\(\[]\s*(\d+(?:\.\d+)?)\s*(?:marks|m|pts)?\s*[\)\]]|(?:\/|max\s*)\s*(\d+(?:\.\d+)?)\s*(?:marks|m|pts)?)$/i);
   if (m) {
     const val = parseFloat(m[1] || m[2]);
@@ -231,7 +258,7 @@ export function parseMarksheetBuffer(
 
   rawHeaders.forEach((h, idx) => {
     const n = norm(h);
-    if (!n || IGNORE_HEADERS.has(n)) return;
+    if (!n || isIgnoredHeader(n)) return;
     if (prnCol === -1 && matchesAny(n, IDENTITY_ALIASES.prn)) {
       prnCol = idx;
     } else if (provCol === -1 && matchesAny(n, IDENTITY_ALIASES.provisional)) {
@@ -246,7 +273,12 @@ export function parseMarksheetBuffer(
       sectionCol = idx;
     } else {
       const { cleanTitle, maxMarks, explicit } = parseMaxMarksFromHeader(h);
-      assessmentCols.push({ index: idx, title: cleanTitle, maxMarks, explicit });
+      // Two columns called "Quiz" would collide on upsert and lose one of them.
+      const taken = new Set(assessmentCols.map((c) => c.title.toLowerCase()));
+      let title = cleanTitle;
+      let n = 2;
+      while (taken.has(title.toLowerCase())) title = `${cleanTitle} (${n++})`;
+      assessmentCols.push({ index: idx, title, maxMarks, explicit });
     }
   });
 
@@ -287,8 +319,14 @@ export function parseMarksheetBuffer(
   // Tier 3–5: Parse rows forgivingly, preserving ABSENT vs 0 vs blank & decimals
   for (let r = headerRowIndex + 1; r < matrix.length; r++) {
     const row = matrix[r] || [];
-    const prn = prnCol >= 0 ? String(row[prnCol] ?? "").trim() || null : null;
-    const provisionalNo = provCol >= 0 ? String(row[provCol] ?? "").trim() || null : null;
+    let prn = prnCol >= 0 ? String(row[prnCol] ?? "").trim() || null : null;
+    let provisionalNo = provCol >= 0 ? String(row[provCol] ?? "").trim() || null : null;
+    // "PRN / Prov. No." is one column: a value with a slash or a "Prov" prefix is
+    // a provisional number, not a PRN, and must be matched as one.
+    if (prn && !provisionalNo && (/\//.test(prn) || /^prov/i.test(prn))) {
+      provisionalNo = prn;
+      prn = null;
+    }
     const applicationNo = appCol >= 0 ? String(row[appCol] ?? "").trim() || null : null;
     const emailRaw = emailCol >= 0 ? String(row[emailCol] ?? "").trim().toLowerCase() || null : null;
     const fullName = nameCol >= 0 ? String(row[nameCol] ?? "").trim() || null : null;

@@ -95,8 +95,18 @@ const IGNORE_PATTERNS = [
   /^result\b/,
 ];
 
+// "S.No.", "Sr. No.", "Sl.No", "S No" and "S.No" are the same column.
+const COMPACT_IGNORE = new Set([
+  "sno", "srno", "slno", "serialno", "serialnumber", "sno.", "#",
+  "rank", "ranking", "position", "total", "grandtotal",
+  "internalmarks", "finalmarks", "average", "mean",
+  "remarks", "comment", "comments", "status", "grade", "lettergrade",
+]);
+
 function isIgnoredHeader(n: string): boolean {
-  return IGNORE_HEADERS.has(n) || IGNORE_PATTERNS.some((rx) => rx.test(n));
+  if (IGNORE_HEADERS.has(n)) return true;
+  if (COMPACT_IGNORE.has(n.replace(/[.\s_-]/g, ""))) return true;
+  return IGNORE_PATTERNS.some((rx) => rx.test(n));
 }
 
 function norm(v: unknown): string {

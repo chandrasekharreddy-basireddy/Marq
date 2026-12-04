@@ -13,7 +13,7 @@ const courseSchema = z.object({
 
 /** GET /api/admin/courses — every course, with how many offerings each has. */
 export async function GET(req: NextRequest) {
-  const guard = await requireRoles(req, ["admin", "hod", "exam_cell"]);
+  const guard = await requireRoles(req, ["admin", "dean", "exam_cell"]);
   if (guard instanceof NextResponse) return guard;
 
   const supabase = getSupabaseAdmin();

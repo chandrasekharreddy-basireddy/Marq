@@ -23,8 +23,8 @@ export async function resolveOfferingAccess(
   if (role === "admin" || role === "exam_cell") {
     return { allowed: true, isOwner: false, role };
   }
-  if (role === "hod") {
-    // A HOD sees their own school only — the previous blanket allow was an IDOR.
+  if (role === "dean") {
+    // A Dean sees their own school only — the previous blanket allow was an IDOR.
     const own = (viewerSchool ?? "").toUpperCase();
     const target = (offering.school_code ?? "").toUpperCase();
     const sameSchool = own !== "" && target !== "" && own === target;

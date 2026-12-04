@@ -10,7 +10,7 @@ import { offeringIdsForUser } from "@/lib/auth/offeringAccess";
  * The queue used to render demo tickets in production.
  */
 export async function GET(req: NextRequest) {
-  const guard = await requireRoles(req, ["faculty", "ta", "admin", "exam_cell", "hod"]);
+  const guard = await requireRoles(req, ["faculty", "ta", "admin", "exam_cell", "dean"]);
   if (guard instanceof NextResponse) return guard;
 
   const supabase = getSupabaseAdmin();

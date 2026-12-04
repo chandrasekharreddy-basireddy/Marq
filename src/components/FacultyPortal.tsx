@@ -12,6 +12,8 @@ import { DEFAULT_CUTOFFS, evaluateGradeCurve, GradeCutoffs } from "@/lib/academi
 interface FacultyPortalProps {
   demoMode: boolean;
   isTa?: boolean;
+  /** The signed-in role decides which workflow step this person may take. */
+  role?: "faculty" | "ta" | "dean" | "exam_cell" | "admin";
 }
 
 interface OfferingRow {
@@ -34,7 +36,7 @@ const SAMPLE_FILES = [
   { label: "06 Attendance Sheet (Pass-Through)", href: "/samples/06_CS204_Attendance_Sheet.xlsx" },
 ];
 
-export function FacultyPortal({ demoMode, isTa = false }: FacultyPortalProps) {
+export function FacultyPortal({ demoMode, isTa = false, role = "faculty" }: FacultyPortalProps) {
   const [cutoffs, setCutoffs] = useState<GradeCutoffs>(DEFAULT_CUTOFFS);
   const [distribution, setDistribution] = useState<number[]>([]);
   const curve = useMemo(() => evaluateGradeCurve(distribution, cutoffs), [distribution, cutoffs]);
@@ -152,25 +154,35 @@ export function FacultyPortal({ demoMode, isTa = false }: FacultyPortalProps) {
     }
   };
 
-  const togglePublish = async (assessmentId: string) => {
-    const current = drafts.find((d) => d.assessmentId === assessmentId);
-    const nextStatus = current?.status === "published" ? "draft" : "published";
+  // DRAFT -> SUBMITTED -> APPROVED -> PUBLISHED. Each role sees only its own step.
+  const nextStep = (
+    state: string
+  ): { action: "submitted" | "approved" | "published" | "draft"; label: string } | null => {
+    if ((role === "faculty" || role === "ta") && state === "draft") return { action: "submitted", label: "Submit for approval" };
+    if ((role === "faculty" || role === "ta") && state === "submitted") return { action: "draft", label: "Recall" };
+    if ((role === "dean" || role === "admin") && state === "submitted") return { action: "approved", label: "Approve" };
+    if ((role === "exam_cell" || role === "admin") && state === "approved") return { action: "published", label: "Publish to students" };
+    if ((role === "exam_cell" || role === "admin") && state === "published") return { action: "approved", label: "Unpublish" };
+    return null;
+  };
+
+  const transition = async (assessmentId: string, action: "submitted" | "approved" | "published" | "draft") => {
     if (!demoMode) {
       const res = await fetch("/api/faculty/publish", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ assessmentId, status: nextStatus }),
+        body: JSON.stringify({ assessmentId, action }),
       });
       if (!res.ok) {
         const d = await res.json();
-        setErrorMsg(d.error || "Could not update publish status.");
+        setErrorMsg(d.error || "Could not change the assessment state.");
         return;
       }
     }
     setDrafts((prev) =>
       prev.map((d) =>
         d.assessmentId === assessmentId
-          ? { ...d, status: nextStatus, publishedAt: nextStatus === "published" ? new Date().toISOString() : null }
+          ? { ...d, workflowState: action, status: action === "published" ? "published" : "draft" }
           : d
       )
     );
@@ -572,16 +584,32 @@ export function FacultyPortal({ demoMode, isTa = false }: FacultyPortalProps) {
                     }`}
                   >
                     {item.status === "published" && <CheckCircle2 className="h-3 w-3" />}
-                    {item.status === "published" ? "Published" : "Draft"}
+                    {item.workflowState === "submitted"
+                      ? "Awaiting Dean"
+                      : item.workflowState === "approved"
+                        ? "Approved"
+                        : item.status === "published"
+                          ? "Published"
+                          : "Draft"}
                   </span>
-                  <button
-                    disabled={isTa}
-                    title={isTa ? "Faculty only" : "Toggle publish"}
-                    onClick={() => togglePublish(item.assessmentId)}
-                    className="rounded-md border border-line px-3 py-1 text-xs font-semibold text-ink hover:bg-cream"
-                  >
-                    {item.status === "published" ? "Unpublish" : "Publish"}
-                  </button>
+                  {(() => {
+                    const step = nextStep(item.workflowState ?? (item.status === "published" ? "published" : "draft"));
+                    if (!step) {
+                      return (
+                        <span className="rounded-md border border-line px-3 py-1 text-xs text-ink-muted">
+                          {item.workflowState === "submitted" ? "With the Dean" : item.workflowState === "approved" ? "With the exam cell" : "Locked"}
+                        </span>
+                      );
+                    }
+                    return (
+                      <button
+                        onClick={() => transition(item.assessmentId, step.action)}
+                        className="rounded-md border border-line px-3 py-1 text-xs font-semibold text-ink hover:bg-cream"
+                      >
+                        {step.label}
+                      </button>
+                    );
+                  })()}
                 </div>
               )}
             </div>

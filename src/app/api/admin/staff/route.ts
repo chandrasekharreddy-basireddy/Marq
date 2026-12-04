@@ -6,7 +6,7 @@ import { getSupabaseAdmin, isDemoMode } from "@/lib/db/supabase";
 
 const staffSchema = z.object({
   email: z.string().min(5).max(254),
-  assignedRole: z.enum(["ta", "faculty", "admin", "hod", "exam_cell"]),
+  assignedRole: z.enum(["ta", "faculty", "admin", "dean", "exam_cell"]),
   schoolCode: z.string().max(16).nullable().optional(),
   department: z.string().trim().max(120).optional(),
 });
@@ -37,7 +37,7 @@ export async function POST(req: NextRequest) {
   }
 
   // Only an admin may create oversight roles, and nobody may change their own.
-  const OVERSIGHT = ["admin", "hod", "exam_cell"];
+  const OVERSIGHT = ["admin", "dean", "exam_cell"];
   if (user.role !== "admin" && OVERSIGHT.includes(parsed.data.assignedRole)) {
     return NextResponse.json(
       { error: "Only an administrator can assign oversight roles." },

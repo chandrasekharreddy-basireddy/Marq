@@ -16,7 +16,7 @@ export async function GET() {
   if (!user) {
     return NextResponse.json({ error: "Authentication required." }, { status: 401 });
   }
-  if (!["faculty", "admin", "ta", "hod", "exam_cell"].includes(user.role)) {
+  if (!["faculty", "admin", "ta", "dean", "exam_cell"].includes(user.role)) {
     return NextResponse.json({ error: "Staff access required." }, { status: 403 });
   }
 
@@ -24,10 +24,10 @@ export async function GET() {
   const baseSelect =
     "id, semester, section_label, section_kind, faculty_user_id, courses(code, title, school_code), assessments(id, title, max_marks, status, published_at, recheck_closes_at)";
 
-  // Admins and the exam cell see everything; a HOD sees their school.
+  // Admins and the exam cell see everything; a Dean sees their school.
   if (isOversight(user.role)) {
     let query = supabase.from("course_offerings").select(baseSelect);
-    if (user.role === "hod" && user.schoolCode) {
+    if (user.role === "dean" && user.schoolCode) {
       query = query.eq("courses.school_code", user.schoolCode);
     }
     const { data, error } = await query;

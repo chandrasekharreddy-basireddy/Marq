@@ -9,10 +9,10 @@
  * admin      — everything
  */
 
-export type Role = "student" | "ta" | "faculty" | "admin" | "hod" | "exam_cell";
+export type Role = "student" | "ta" | "faculty" | "admin" | "dean" | "exam_cell";
 
-export const ALL_ROLES: Role[] = ["student", "ta", "faculty", "admin", "hod", "exam_cell"];
-export const STAFF_ROLES: Role[] = ["ta", "faculty", "admin", "hod", "exam_cell"];
+export const ALL_ROLES: Role[] = ["student", "ta", "faculty", "admin", "dean", "exam_cell"];
+export const STAFF_ROLES: Role[] = ["ta", "faculty", "admin", "dean", "exam_cell"];
 
 export function isRole(value: unknown): value is Role {
   return typeof value === "string" && (ALL_ROLES as string[]).includes(value);
@@ -25,7 +25,7 @@ export function isTeaching(role: Role): boolean {
 
 /** Read-only across the institution, plus the powers listed below. */
 export function isOversight(role: Role): boolean {
-  return role === "admin" || role === "hod" || role === "exam_cell";
+  return role === "admin" || role === "dean" || role === "exam_cell";
 }
 
 /** Full administrative writes (courses, offerings, faculty assignment). */
@@ -40,7 +40,7 @@ export function canManageStaff(role: Role): boolean {
 
 /** Semester freeze / archive. */
 export function canFreezeSemester(role: Role): boolean {
-  return role === "admin" || role === "hod" || role === "exam_cell";
+  return role === "admin" || role === "dean" || role === "exam_cell";
 }
 
 /** Bulk roster import into an offering. */
@@ -53,7 +53,7 @@ export function canManageRoster(role: Role): boolean {
  * school-scoped (i.e. sees everything).
  */
 export function schoolScope(role: Role, schoolCode: string | null): string | null {
-  if (role === "hod") return schoolCode;
+  if (role === "dean") return schoolCode;
   return null;
 }
 
@@ -65,7 +65,7 @@ export function roleLabel(role: Role): string {
       return "Faculty";
     case "admin":
       return "Administrator";
-    case "hod":
+    case "dean":
       return "Head of Department";
     case "exam_cell":
       return "Examination Cell";

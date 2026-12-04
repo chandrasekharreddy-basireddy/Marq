@@ -21,7 +21,7 @@ type Ctx = { params: Promise<{ id: string }> };
  * already correct, the upload cannot fail to match students.
  */
 export async function GET(req: NextRequest, ctx: Ctx) {
-  const guard = await requireRoles(req, ["faculty", "ta", "admin", "exam_cell", "hod"]);
+  const guard = await requireRoles(req, ["faculty", "ta", "admin", "exam_cell", "dean"]);
   if (guard instanceof NextResponse) return guard;
 
   const { id } = await ctx.params;

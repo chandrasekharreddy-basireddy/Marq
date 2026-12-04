@@ -21,7 +21,7 @@ type Ctx = { params: Promise<{ id: string }> };
  * the demo marks the panel used to show in production.
  */
 export async function GET(req: NextRequest, ctx: Ctx) {
-  const guard = await requireRoles(req, ["faculty", "ta", "admin", "exam_cell", "hod"]);
+  const guard = await requireRoles(req, ["faculty", "ta", "admin", "exam_cell", "dean"]);
   if (guard instanceof NextResponse) return guard;
 
   const { id } = await ctx.params;
@@ -62,6 +62,8 @@ export async function GET(req: NextRequest, ctx: Ctx) {
         score: m.score,
         attendanceStatus: m.attendanceStatus,
         status: assessment.status,
+        workflowState: assessment.workflowState,
+        submissionDeadline: assessment.submissionDeadline,
         publishedAt: assessment.publishedAt,
       };
     })

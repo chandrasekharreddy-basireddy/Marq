@@ -5,12 +5,21 @@ import { getSupabaseAdmin, isDemoMode } from "@/lib/db/supabase";
 import { resolveOfferingAccess } from "@/lib/auth/offeringAccess";
 import { notifyUsers } from "@/lib/notify";
 import { marksPublishedEmail } from "@/lib/notify/email";
+import {
+  buildResultCourses,
+  loadAssessments,
+  loadMarks,
+  loadRoster,
+} from "@/lib/academics/offeringData";
+import { computeCourseResult, computeSemesterResults } from "@/lib/academics/results";
 
 export const maxDuration = 60;
 
-const publishSchema = z.object({
+const schema = z.object({
   assessmentId: z.string().uuid(),
-  status: z.enum(["draft", "published"]),
+  /** draft | submitted | approved | published | rejected */
+  action: z.enum(["draft", "submitted", "approved", "published", "rejected"]),
+  note: z.string().trim().max(500).optional(),
 });
 
 /** Days a student has to raise a recheck after publication. */
@@ -18,6 +27,27 @@ function recheckWindowDays(): number {
   const raw = Number(process.env.RECHECK_WINDOW_DAYS);
   return Number.isFinite(raw) && raw > 0 ? raw : 7;
 }
+
+/**
+ * The marks workflow: DRAFT -> SUBMITTED -> APPROVED -> PUBLISHED.
+ *
+ * Faculty submit; the Dean approves; only the Exam Cell publishes. The rules are
+ * mirrored in `assessment_transition_allowed()` so the database and the API
+ * cannot disagree about who may move what.
+ */
+const TRANSITIONS: Record<string, string[]> = {
+  "faculty:draft": ["submitted"],
+  "faculty:submitted": ["draft"],
+  "ta:draft": ["submitted"],
+  "ta:submitted": ["draft"],
+  "dean:submitted": ["approved", "rejected"],
+  "dean:approved": ["rejected"],
+  "admin:submitted": ["approved", "rejected"],
+  "admin:approved": ["published", "rejected"],
+  "admin:published": ["approved"],
+  "exam_cell:approved": ["published"],
+  "exam_cell:published": ["approved"],
+};
 
 export async function POST(req: NextRequest) {
   if (!verifyCsrfOrigin(req)) {
@@ -28,9 +58,7 @@ export async function POST(req: NextRequest) {
   }
 
   const user = await getSessionUser();
-  if (!user || (user.role !== "faculty" && user.role !== "admin")) {
-    return NextResponse.json({ error: "Faculty or Admin access required." }, { status: 403 });
-  }
+  if (!user) return NextResponse.json({ error: "Authentication required." }, { status: 401 });
 
   let body: unknown;
   try {
@@ -39,124 +67,229 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Invalid JSON payload." }, { status: 400 });
   }
 
-  const parsed = publishSchema.safeParse(body);
+  const parsed = schema.safeParse(body);
   if (!parsed.success) {
-    return NextResponse.json({ error: "Valid assessmentId and status are required." }, { status: 400 });
+    return NextResponse.json({ error: "A valid assessmentId and action are required." }, { status: 400 });
   }
 
   const supabase = getSupabaseAdmin();
   const { data: assessment } = await supabase
     .from("assessments")
     .select(
-      "id, title, course_offerings!inner(id, faculty_user_id, semester, section_label, courses!inner(code, title))"
+      "id, title, workflow_state, status, submission_deadline, course_offerings!inner(id, faculty_user_id, semester, section_label, courses!inner(code, title, school_code))"
     )
     .eq("id", parsed.data.assessmentId)
     .maybeSingle();
 
-  if (!assessment) {
-    return NextResponse.json({ error: "Assessment not found." }, { status: 404 });
-  }
+  if (!assessment) return NextResponse.json({ error: "Assessment not found." }, { status: 404 });
 
-  const offeringData = assessment.course_offerings as unknown as {
+  const offering = assessment.course_offerings as unknown as {
     id: string;
     faculty_user_id: string | null;
     semester: string;
     section_label: string;
-    courses: { code: string; title: string };
+    courses: { code: string; title: string; school_code: string };
   };
 
-  // Co-teachers have the same rights as the owning instructor.
-  const access = await resolveOfferingAccess(user.id, user.role as never, {
-    id: offeringData.id,
-    faculty_user_id: offeringData.faculty_user_id,
-  });
-  if (!access.allowed) {
-    return NextResponse.json({ error: "You do not have permission to publish this assessment." }, { status: 403 });
-  }
-
-  const { data: semRow } = await supabase
-    .from("semesters")
-    .select("is_locked")
-    .eq("name", offeringData.semester.trim())
-    .maybeSingle();
-  if (semRow?.is_locked) {
-    return NextResponse.json({ error: `Semester '${offeringData.semester}' is frozen and read-only.` }, { status: 423 });
-  }
-
-  const publishing = parsed.data.status === "published";
-  const now = new Date();
-  const closesAt = publishing
-    ? new Date(now.getTime() + recheckWindowDays() * 24 * 60 * 60 * 1000).toISOString()
-    : null;
-
-  const { error } = await supabase
-    .from("assessments")
-    .update({
-      status: parsed.data.status,
-      published_at: publishing ? now.toISOString() : null,
-      published_by: publishing ? user.id : null,
-      recheck_closes_at: closesAt,
-      updated_at: now.toISOString(),
-    })
-    .eq("id", parsed.data.assessmentId);
-
-  if (error) {
-    return NextResponse.json({ error: "Could not update assessment status." }, { status: 500 });
-  }
-
-  await logSecurityEvent(
-    user.id,
-    publishing ? "MARKS_PUBLISHED" : "MARKS_UNPUBLISHED",
-    assessment.id,
-    getClientIp(req),
-    { title: assessment.title }
-  );
-
-  // Tell the students. Best effort: a notification failure never undoes a publish.
-  let notified = { inApp: 0, push: 0, emails: 0 };
-  if (publishing) {
-    try {
-      const { data: enrolled } = await supabase
-        .from("enrollments")
-        .select("students!inner(user_id, full_name, email)")
-        .eq("offering_id", offeringData.id);
-
-      const recipients = (enrolled ?? [])
-        .map((row) => (row as unknown as { students: { user_id: string | null } }).students)
-        .filter((s) => Boolean(s.user_id)) as Array<{ user_id: string; full_name: string; email: string }>;
-
-      const userIds = recipients.map((s) => s.user_id);
-      if (userIds.length > 0) {
-        const course = offeringData.courses;
-        const result = await notifyUsers({
-          userIds,
-          kind: "marks_published",
-          title: `Marks published: ${assessment.title}`,
-          body: `${course.code} ${course.title} - ${assessment.title} is now visible. Recheck closes in ${recheckWindowDays()} days.`,
-          link: "/",
-          maxEmails: 100,
-          email: (recipient) => {
-            const content = marksPublishedEmail({
-              name: recipient.fullName,
-              courseTitle: course.title,
-              courseCode: course.code,
-              assessmentTitles: [assessment.title as string],
-              appUrl: process.env.APP_URL || "http://localhost:3000",
-            });
-            return content;
-          },
-        });
-        notified = { inApp: result.inApp, push: result.push, emails: result.emails };
-      }
-    } catch {
-      // Notifications are not allowed to break the publish.
+  // Teaching access first; oversight roles are handled by the transition table.
+  if (user.role === "faculty" || user.role === "ta") {
+    const access = await resolveOfferingAccess(
+      user.id,
+      user.role,
+      { id: offering.id, faculty_user_id: offering.faculty_user_id, school_code: offering.courses?.school_code },
+      user.schoolCode
+    );
+    if (!access.allowed) {
+      return NextResponse.json({ error: "You are not assigned to this course offering." }, { status: 403 });
     }
   }
+  if (user.role === "dean") {
+    const sameSchool =
+      (user.schoolCode ?? "").toUpperCase() === (offering.courses?.school_code ?? "").toUpperCase();
+    if (!sameSchool) {
+      return NextResponse.json({ error: "This offering belongs to another school." }, { status: 403 });
+    }
+  }
+  if (!["faculty", "ta", "dean", "admin", "exam_cell"].includes(user.role)) {
+    return NextResponse.json({ error: "You cannot change marks for this offering." }, { status: 403 });
+  }
 
-  return NextResponse.json({
-    ok: true,
-    status: parsed.data.status,
-    recheckClosesAt: closesAt,
-    notified,
+  const from = (assessment.workflow_state as string) ?? (assessment.status === "published" ? "published" : "draft");
+  const allowed = TRANSITIONS[`${user.role}:${from}`] ?? [];
+  if (!allowed.includes(parsed.data.action)) {
+    return NextResponse.json(
+      {
+        error:
+          from === "submitted" && user.role === "faculty"
+            ? "This assessment is waiting for the Dean. Recall it first to make changes."
+            : `A ${from} assessment cannot move to ${parsed.data.action} from your role.`,
+      },
+      { status: 409 }
+    );
+  }
+
+  const now = new Date().toISOString();
+  const patch: Record<string, unknown> = {
+    workflow_state: parsed.data.action,
+    moderation_note: parsed.data.note ?? null,
+  };
+  if (parsed.data.action === "submitted") {
+    patch.submitted_at = now;
+    patch.submitted_by = user.id;
+  }
+  if (parsed.data.action === "approved") {
+    patch.approved_at = now;
+    patch.approved_by = user.id;
+  }
+  if (parsed.data.action === "published") {
+    const closes = new Date(Date.now() + recheckWindowDays() * 86400_000).toISOString();
+    patch.status = "published";
+    patch.published_at = now;
+    patch.published_by = user.id;
+    patch.recheck_closes_at = closes;
+  }
+  if (parsed.data.action === "approved" || parsed.data.action === "rejected") {
+    patch.status = "draft";
+  }
+
+  const { error: updateErr } = await supabase
+    .from("assessments")
+    .update(patch)
+    .eq("id", assessment.id)
+    .eq("workflow_state", from); // optimistic: refuse a stale transition
+
+  if (updateErr) {
+    return NextResponse.json({ error: "Could not update the assessment state." }, { status: 500 });
+  }
+
+  await logSecurityEvent(user.id, `ASSESSMENT_${parsed.data.action.toUpperCase()}`, assessment.id, getClientIp(req), {
+    from,
+    to: parsed.data.action,
+    role: user.role,
+  });
+
+  // Publishing is the moment results become official: snapshot them and tell
+  // the students. Everything after this reads the snapshot, not live marks.
+  if (parsed.data.action === "published") {
+    await snapshotResults(offering.id, offering.semester, user.id);
+    await notifyStudents(offering, assessment.id as string, assessment.title as string);
+  }
+
+  return NextResponse.json({ ok: true, state: parsed.data.action });
+}
+
+async function snapshotResults(offeringId: string, semester: string, actorId: string) {
+  const supabase = getSupabaseAdmin();
+  try {
+    const [roster, assessments] = await Promise.all([
+      loadRoster(supabase, offeringId),
+      loadAssessments(supabase, offeringId),
+    ]);
+    const marks = await loadMarks(supabase, assessments.map((a) => a.id));
+    const offering = {
+      id: offeringId,
+      semester,
+      sectionLabel: "",
+      sectionKind: "theory",
+      facultyUserId: null,
+      course: { id: "", code: "", title: "", schoolCode: "", credits: 0, courseType: "core" as const },
+    };
+    const perStudent = buildResultCourses(offering, roster, assessments, marks, { publishedOnly: true });
+
+    const rows = perStudent.map(({ student, course }) => {
+      const result = computeCourseResult(course);
+      return {
+        student_id: student.studentId,
+        offering_id: offeringId,
+        semester,
+        pct: result.pct,
+        grade: result.grade,
+        grade_points: result.gradePoints,
+        credits: course.credits,
+        is_complete: result.isComplete,
+        locked_at: new Date().toISOString(),
+        locked_by: actorId,
+      };
+    });
+
+    if (rows.length > 0) {
+      await supabase.from("course_results").upsert(rows, { onConflict: "student_id,offering_id" });
+
+      const byStudent = new Map<string, typeof rows>();
+      for (const row of rows) {
+        const list = byStudent.get(row.student_id) ?? [];
+        list.push(row);
+        byStudent.set(row.student_id, list);
+      }
+      const semRows = Array.from(byStudent.entries()).map(([studentId, list]) => {
+        const courses = list.map((r) => ({
+          offeringId,
+          courseCode: "",
+          courseTitle: "",
+          credits: r.credits,
+          courseType: "core" as const,
+          semester,
+          marks: [],
+          pct: r.pct,
+          completedPct: r.pct,
+          grade: r.grade,
+          gradePoints: r.grade_points,
+          totalWeight: 0,
+          completedWeight: 0,
+          remainingWeight: 0,
+          isComplete: r.is_complete,
+          targets: [],
+        }));
+        const summary = computeSemesterResults(courses as never)[0];
+        return {
+          student_id: studentId,
+          semester,
+          sgpa: summary?.sgpa ?? null,
+          credits_earned: summary?.creditsEarned ?? 0,
+          computed_at: new Date().toISOString(),
+          locked_at: new Date().toISOString(),
+        };
+      });
+      await supabase.from("semester_results").upsert(semRows, { onConflict: "student_id,semester" });
+    }
+  } catch {
+    // A snapshot failure must not undo a legitimate publish.
+  }
+}
+
+async function notifyStudents(
+  offering: { id: string; semester: string; section_label: string; courses: { code: string; title: string } },
+  assessmentId: string,
+  assessmentTitle: string
+) {
+  const supabase = getSupabaseAdmin();
+  const { data } = await supabase
+    .from("enrollments")
+    .select("students!inner(user_id, full_name, email)")
+    .eq("offering_id", offering.id);
+
+  const recipients = (data ?? [])
+    .map((row) => (row as unknown as { students: { user_id: string | null; full_name: string; email: string | null } }).students)
+    .filter((s) => s.user_id);
+
+  if (recipients.length === 0) return;
+
+  const course = `${offering.courses.code} · ${offering.courses.title}`;
+  const appUrl = process.env.APP_URL || "https://marq.saiuniversity.edu.in";
+
+  await notifyUsers({
+    userIds: recipients.map((s) => s.user_id as string),
+    kind: "marks_published",
+    title: `${assessmentTitle} published`,
+    body: `${course} — your marks are in the ledger.`,
+    link: "/",
+    email: (user) =>
+      marksPublishedEmail({
+        name: user.fullName,
+        courseTitle: offering.courses.title,
+        courseCode: offering.courses.code,
+        assessmentTitles: [assessmentTitle],
+        appUrl,
+      }),
   });
 }

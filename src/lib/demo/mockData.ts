@@ -16,6 +16,8 @@ export interface DemoAssessmentMark {
   prn?: string | null;
   studentName?: string | null;
   status: "draft" | "published";
+  workflowState?: "draft" | "submitted" | "approved" | "published" | "rejected";
+  submissionDeadline?: string | null;
   publishedAt: string | null;
   remarks: string | null;
 }

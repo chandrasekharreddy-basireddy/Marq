@@ -107,6 +107,8 @@ export interface OfferingAssessment {
   maxMarks: number;
   weightagePct: number;
   status: "draft" | "published";
+  workflowState: "draft" | "submitted" | "approved" | "published" | "rejected";
+  submissionDeadline: string | null;
   publishedAt: string | null;
   recheckClosesAt: string | null;
 }
@@ -123,7 +125,7 @@ export interface MarkCell {
 export async function loadAssessments(supabase: Supabase, offeringId: string): Promise<OfferingAssessment[]> {
   const { data } = await supabase
     .from("assessments")
-    .select("id, title, max_marks, weightage_pct, status, published_at, recheck_closes_at, created_at")
+    .select("id, title, max_marks, weightage_pct, status, workflow_state, submission_deadline, published_at, recheck_closes_at, created_at")
     .eq("offering_id", offeringId)
     .order("created_at");
 
@@ -133,6 +135,8 @@ export async function loadAssessments(supabase: Supabase, offeringId: string): P
     maxMarks: Number(row.max_marks),
     weightagePct: Number(row.weightage_pct),
     status: row.status as "draft" | "published",
+    workflowState: ((row.workflow_state as string) ?? "draft") as OfferingAssessment["workflowState"],
+    submissionDeadline: (row.submission_deadline as string) ?? null,
     publishedAt: (row.published_at as string) ?? null,
     recheckClosesAt: (row.recheck_closes_at as string) ?? null,
   }));

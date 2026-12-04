@@ -20,7 +20,7 @@ import { NotificationBell } from "@/components/NotificationBell";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { clearAllOfflineMarks } from "@/lib/pwa/offlineMarks";
 
-type Role = "student" | "ta" | "faculty" | "admin" | "hod" | "exam_cell";
+type Role = "student" | "ta" | "faculty" | "admin" | "dean" | "exam_cell";
 
 interface CurrentUser {
   id: string;
@@ -57,7 +57,7 @@ export function MarqApp() {
 
   // The demo switcher only has the four seeded personas; oversight roles are
   // real-account only, so fall back to the admin persona in demo mode.
-  const demoUser = DEMO_USERS[(demoRole === "hod" || demoRole === "exam_cell" ? "admin" : demoRole) as keyof typeof DEMO_USERS];
+  const demoUser = DEMO_USERS[(demoRole === "dean" || demoRole === "exam_cell" ? "admin" : demoRole) as keyof typeof DEMO_USERS];
   const activeUser: CurrentUser | null = demoMode ? demoUser : user;
 
   const handleLogout = async (allDevices = false) => {
@@ -101,7 +101,7 @@ export function MarqApp() {
       ? "Teaching Assistant"
       : activeUser.role === "faculty"
       ? "Faculty"
-      : activeUser.role === "hod"
+      : activeUser.role === "dean"
       ? "School oversight"
       : activeUser.role === "exam_cell"
       ? "Exam cell"
@@ -275,10 +275,14 @@ export function MarqApp() {
             <StudentPortal demoMode={demoMode} userId={activeUser.id} />
           )}
           {(activeUser.role === "faculty" || activeUser.role === "ta") && (
-            <FacultyPortal demoMode={demoMode} isTa={activeUser.role === "ta"} />
+            <FacultyPortal
+              demoMode={demoMode}
+              isTa={activeUser.role === "ta"}
+              role={activeUser.role}
+            />
           )}
           {(activeUser.role === "admin" ||
-            activeUser.role === "hod" ||
+            activeUser.role === "dean" ||
             activeUser.role === "exam_cell") && <AdminPortal demoMode={demoMode} />}
         </main>
 

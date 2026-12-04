@@ -39,7 +39,7 @@ export async function PATCH(req: NextRequest, ctx: Ctx) {
         .eq("email", email)
         .maybeSingle();
       if (!facultyUser) return jsonError(`No account exists for ${email} yet.`);
-      if (!["faculty", "admin", "hod"].includes(facultyUser.role as string)) {
+      if (!["faculty", "admin", "dean"].includes(facultyUser.role as string)) {
         return jsonError(`${email} is not a faculty account.`);
       }
       update.faculty_user_id = facultyUser.id;

@@ -14,15 +14,15 @@ const offeringSchema = z.object({
 
 /**
  * GET /api/admin/offerings — every offering with its course, instructors and
- * head counts. A HOD only sees offerings in their own school.
+ * head counts. A Dean only sees offerings in their own school.
  */
 export async function GET(req: NextRequest) {
-  const guard = await requireRoles(req, ["admin", "hod", "exam_cell"]);
+  const guard = await requireRoles(req, ["admin", "dean", "exam_cell"]);
   if (guard instanceof NextResponse) return guard;
   const user = guard;
 
   const supabase = getSupabaseAdmin();
-  const schoolFilter = user.role === "hod" ? user.schoolCode : null;
+  const schoolFilter = user.role === "dean" ? user.schoolCode : null;
 
   let query = supabase
     .from("course_offerings")
@@ -101,7 +101,7 @@ export async function POST(req: NextRequest) {
     if (!facultyUser) {
       return jsonError(`No account exists for ${email} yet. They must sign up first.`);
     }
-    if (!["faculty", "admin", "hod"].includes(facultyUser.role as string)) {
+    if (!["faculty", "admin", "dean"].includes(facultyUser.role as string)) {
       return jsonError(`${email} is not a faculty account.`);
     }
     facultyUserId = facultyUser.id as string;

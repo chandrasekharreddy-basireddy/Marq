@@ -17,7 +17,7 @@ export async function POST(req: NextRequest) {
   }
 
   const user = await getSessionUser();
-  if (!user || !["admin", "hod", "exam_cell"].includes(user.role)) {
+  if (!user || !["admin", "dean", "exam_cell"].includes(user.role)) {
     return NextResponse.json({ error: "Oversight access required." }, { status: 403 });
   }
 

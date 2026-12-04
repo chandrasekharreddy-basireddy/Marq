@@ -13,7 +13,7 @@ const addSchema = z.object({
 
 /** GET — instructors and TAs attached to the offering. */
 export async function GET(req: NextRequest, ctx: Ctx) {
-  const guard = await requireRoles(req, ["admin", "hod", "exam_cell", "faculty", "ta"]);
+  const guard = await requireRoles(req, ["admin", "dean", "exam_cell", "faculty", "ta"]);
   if (guard instanceof NextResponse) return guard;
 
   const { id } = await ctx.params;
@@ -87,7 +87,7 @@ export async function POST(req: NextRequest, ctx: Ctx) {
     .maybeSingle();
 
   if (!user) return jsonError(`${email} has no account yet. They must sign up first.`);
-  if (!["faculty", "ta", "admin", "hod"].includes(user.role as string)) {
+  if (!["faculty", "ta", "admin", "dean"].includes(user.role as string)) {
     return jsonError(`${email} is a ${user.role} account and cannot teach an offering.`);
   }
 

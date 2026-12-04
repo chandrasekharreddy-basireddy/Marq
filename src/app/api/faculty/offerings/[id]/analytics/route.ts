@@ -29,7 +29,7 @@ const round1 = (n: number) => Math.round(n * 10) / 10;
  * faculty member can act before the semester ends rather than after.
  */
 export async function GET(req: NextRequest, ctx: Ctx) {
-  const guard = await requireRoles(req, ["faculty", "ta", "admin", "exam_cell", "hod"]);
+  const guard = await requireRoles(req, ["faculty", "ta", "admin", "exam_cell", "dean"]);
   if (guard instanceof NextResponse) return guard;
 
   const { id } = await ctx.params;

@@ -69,7 +69,7 @@ export async function GET(req: NextRequest, ctx: Ctx) {
     headers: {
       "content-type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
       "content-disposition": `attachment; filename="${filename}"`,
-      "cache-control": "no-store",
+      "cache-control": "no-store, private",
     },
   });
 }

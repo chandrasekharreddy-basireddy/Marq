@@ -75,7 +75,20 @@ export function MarqApp() {
     try {
       const reg = await navigator.serviceWorker?.ready;
       const sub = await reg?.pushManager?.getSubscription();
-      if (sub) await sub.unsubscribe();
+      if (sub) {
+        // Remove the server row first: unsubscribing the browser alone leaves
+        // the account's pushes pointed at a signed-out device.
+        if (!demoMode) {
+          try {
+            await fetch("/api/push/subscribe", {
+              method: "DELETE",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ endpoint: sub.endpoint }),
+            });
+          } catch {}
+        }
+        await sub.unsubscribe();
+      }
     } catch {}
     if (!demoMode) {
       try {

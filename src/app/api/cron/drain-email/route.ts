@@ -66,5 +66,8 @@ export async function GET(req: NextRequest) {
     }
   }
 
-  return NextResponse.json({ ok: true, sent, failed, remaining: (batch ?? []).length - sent - failed });
+  return NextResponse.json(
+    { ok: true, sent, failed, remaining: (batch ?? []).length - sent - failed },
+    { headers: { "Cache-Control": "no-store, private" } }
+  );
 }

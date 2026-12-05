@@ -91,7 +91,7 @@ export async function GET(req: NextRequest) {
     headers: {
       "content-type": "application/pdf",
       "content-disposition": `attachment; filename="${filename}"`,
-      "cache-control": "no-store",
+      "cache-control": "no-store, private",
     },
   });
 }

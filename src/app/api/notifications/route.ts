@@ -20,11 +20,14 @@ export async function GET(req: NextRequest) {
   if (error) return jsonError("Could not load notifications.", 500);
 
   const rows = data ?? [];
-  return NextResponse.json({
-    notifications: rows,
-    unread: rows.filter((n) => !(n as { read_at: string | null }).read_at).length,
-    pushConfigured: pushConfigured(),
-  });
+  return NextResponse.json(
+    {
+      notifications: rows,
+      unread: rows.filter((n) => !(n as { read_at: string | null }).read_at).length,
+      pushConfigured: pushConfigured(),
+    },
+    { headers: { "Cache-Control": "no-store, private" } }
+  );
 }
 
 /** POST /api/notifications — mark one, several, or all as read. */

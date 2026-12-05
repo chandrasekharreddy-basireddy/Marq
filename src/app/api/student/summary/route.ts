@@ -16,11 +16,14 @@ export async function GET(req: NextRequest) {
   const courses = await loadStudentCourses(supabase, student.id);
   const results = buildStudentResults(courses);
 
-  return NextResponse.json({
-    student,
-    semesters: results.semesters,
-    cgpa: results.cgpa,
-    degreeAudit: results.degreeAudit,
-    hasData: courses.length > 0,
-  });
+  return NextResponse.json(
+    {
+      student,
+      semesters: results.semesters,
+      cgpa: results.cgpa,
+      degreeAudit: results.degreeAudit,
+      hasData: courses.length > 0,
+    },
+    { headers: { "Cache-Control": "no-store, private" } }
+  );
 }

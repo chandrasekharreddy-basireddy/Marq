@@ -12,5 +12,5 @@ export async function GET(req: NextRequest) {
   if (!result.valid) {
     return NextResponse.json({ valid: false, error: "Signature invalid or ledger tampered." }, { status: 400 });
   }
-  return NextResponse.json({ valid: true, payload: result.payload });
+  return NextResponse.json({ valid: true, payload: result.payload }, { headers: { "Cache-Control": "no-store, private" } });
 }

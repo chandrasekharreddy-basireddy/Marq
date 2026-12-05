@@ -70,15 +70,18 @@ export async function GET(req: NextRequest) {
     };
   });
 
-  return NextResponse.json({
-    courses: courses.sort((a, b) => a.courseCode.localeCompare(b.courseCode)),
-    summary: summariseAttendance(
-      courses.map((c) => ({
-        classesHeld: c.classesHeld,
-        classesAttended: c.classesAttended,
-        pct: c.pct,
-        thresholdPct: c.threshold,
-      }))
-    ),
-  });
+  return NextResponse.json(
+    {
+      courses: courses.sort((a, b) => a.courseCode.localeCompare(b.courseCode)),
+      summary: summariseAttendance(
+        courses.map((c) => ({
+          classesHeld: c.classesHeld,
+          classesAttended: c.classesAttended,
+          pct: c.pct,
+          thresholdPct: c.threshold,
+        }))
+      ),
+    },
+    { headers: { "Cache-Control": "no-store, private" } }
+  );
 }

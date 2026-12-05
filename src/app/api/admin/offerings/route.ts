@@ -79,7 +79,7 @@ export async function GET(req: NextRequest) {
         publishedAssessments: publishedCount.get(r.id) ?? 0,
       };
     }),
-  });
+  }, { headers: { "Cache-Control": "no-store, private" } });
 }
 
 /** POST /api/admin/offerings — create an offering and its owning instructor. */

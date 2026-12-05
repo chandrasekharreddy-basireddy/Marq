@@ -287,5 +287,5 @@ export async function GET(req: NextRequest, ctx: Ctx) {
     ungrouped: (assessments ?? [])
       .filter((a) => !a.group_id)
       .map((a) => ({ title: a.title, maxMarks: Number(a.max_marks), state: a.workflow_state })),
-  });
+  }, { headers: { "Cache-Control": "no-store, private" } });
 }

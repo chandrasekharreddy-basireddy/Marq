@@ -118,5 +118,5 @@ export async function GET(req: NextRequest, ctx: Ctx) {
     assessments: perAssessment,
     students: students.sort((a, b) => (a.pct ?? 999) - (b.pct ?? 999)),
     atRisk: students.filter((s) => s.atRisk),
-  });
+  }, { headers: { "Cache-Control": "no-store, private" } });
 }

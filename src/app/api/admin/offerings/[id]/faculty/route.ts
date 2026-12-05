@@ -64,7 +64,7 @@ export async function GET(req: NextRequest, ctx: Ctx) {
       const r = row as unknown as { id: string; users: { id: string; email: string; full_name: string; role: string } };
       return { id: r.id, user: r.users };
     }),
-  });
+  }, { headers: { "Cache-Control": "no-store, private" } });
 }
 
 /** POST — add a co-teacher by email (co-teaching, 2.3). */

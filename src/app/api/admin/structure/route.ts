@@ -146,12 +146,15 @@ export async function GET() {
     supabase.from("semesters").select("name, is_locked").order("name"),
   ]);
 
-  return NextResponse.json({
-    schools: schools ?? [],
-    departments: departments ?? [],
-    sections: sections ?? [],
-    semesters: semesters ?? [],
-  });
+  return NextResponse.json(
+    {
+      schools: schools ?? [],
+      departments: departments ?? [],
+      sections: sections ?? [],
+      semesters: semesters ?? [],
+    },
+    { headers: { "Cache-Control": "no-store, private" } }
+  );
 }
 
 /** Remove a structure row. Children go with it (ON DELETE CASCADE). */

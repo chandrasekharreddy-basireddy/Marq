@@ -33,9 +33,10 @@ export async function GET(req: NextRequest) {
     counts.set(id, (counts.get(id) ?? 0) + 1);
   }
 
-  return NextResponse.json({
-    courses: (courses ?? []).map((c) => ({ ...c, offeringCount: counts.get(c.id as string) ?? 0 })),
-  });
+  return NextResponse.json(
+    { courses: (courses ?? []).map((c) => ({ ...c, offeringCount: counts.get(c.id as string) ?? 0 })) },
+    { headers: { "Cache-Control": "no-store, private" } }
+  );
 }
 
 /** POST /api/admin/courses — create one course. */

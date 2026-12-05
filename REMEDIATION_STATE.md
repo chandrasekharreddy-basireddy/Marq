@@ -1,6 +1,6 @@
 # Marq remediation state
 
-Last updated: 2026-12-06, commit `c5a9259`.
+Last updated: 2026-12-06, commit `afbf3b1`.
 
 Each scheduled run: pick the next unchecked item, fix it, run
 `./node_modules/.bin/tsc --noEmit`, `NODE_OPTIONS=--jitless ./node_modules/.bin/tsx --test tests/*.test.ts`,
@@ -25,15 +25,15 @@ Tick the box and update the commit hash when done.
 - [x] **C-03** upload/`commit_marksheet` regression — `c5a9259`. `pendingMarks` builder and the route-level placeholder student/enrolment inserts are gone; `commit_marksheet` is the only writer and its counts drive the summary. Migration **023** adds `theory_section`/`lab_section` to the placeholder insert (only the removed path set them) — **apply 023 to Supabase**.
 - [x] **C-08** `PwaManager` crashes when `navigator.serviceWorker` is undefined — `c5a9259`. Read once into `sw`, `?.` on both listeners.
 - [x] **C-09** admin publish button — `c5a9259`. Oversight roles now get the same camelCase `OfferingRow` (with enrolled/published/draft counts) as faculty, through one mapper.
-- [ ] **C-10** `GET /plan` IDOR and `POST /plan` deletes before validating — validate first, then delete, and check offering access on GET.
+- [x] **C-10** `GET /plan` IDOR and `POST /plan` deletes before validating — `afbf3b1`. GET resolves offering access before returning anything. POST checks every submitted assessment's workflow state first, then writes the new groups/assessments and only afterwards deletes the replaced groups, rolling back on any write failure.
 
 ## Highs (H-01 … H-24)
 
 Read the handoff at `/scratch/input/Marq_Copilot_Remediation_Handoff_C07cedf.md`
 for the evidence on each. Known ones:
 
-- [ ] H-04 plaintext OTP in `email_outbox.subject`
-- [ ] H-05 withheld marks leak raw score and percentile
+- [x] H-04 plaintext OTP in `email_outbox.subject` — `afbf3b1`. Subject is now generic ("Your Marq verification code" / "Reset your Marq password"); the code lives in the body only.
+- [x] H-05 withheld marks leak raw score and percentile — `afbf3b1`. `GET /api/student/marks` returns `score: null`/`pct: null` for withheld marks and never marks them counted; `GET /api/student/class-stats` drops withheld marks, so no percentile is derived from them.
 - [ ] H-06 untrimmed `NEW.semester` bypasses freeze
 - [ ] H-07 `guard_marks_attribution()` breaks `updated_by ON DELETE SET NULL`
 - [ ] H-11 grouped scoring defects in `results.ts`

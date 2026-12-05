@@ -219,6 +219,21 @@ function computeGroupedResult(course: ResultCourse): {
   };
 }
 
+/**
+ * The offering's assessments the student holds no mark row for yet, as pending.
+ *
+ * A course is only as complete as the plan it is measured against. Loading the
+ * student's courses from `marks` alone meant an offering whose first quiz was
+ * the only assessment uploaded looked finished — its weight was the whole
+ * denominator, so the course earned a final grade and grade points from 15% of
+ * the work and entered the SGPA. The rest of the plan now keeps its weight open.
+ */
+export function attachPendingAssessments(marks: ResultMark[], plan: ResultMark[]): ResultMark[] {
+  const seen = new Set(marks.map((m) => m.assessmentId));
+  const missing = plan.filter((p) => !seen.has(p.assessmentId));
+  return missing.length === 0 ? marks : [...marks, ...missing];
+}
+
 export function computeCourseResult(course: ResultCourse): CourseResult {
   const cutoffs = course.cutoffs ?? DEFAULT_CUTOFFS;
 
@@ -389,6 +404,49 @@ export function computeSemesterResults(courses: ResultCourse[]): SemesterResult[
 
   // Newest semester first, using the trailing year as the sort key.
   return out.sort((a, b) => semesterOrder(b.semester) - semesterOrder(a.semester));
+}
+
+/**
+ * One locked `course_results` row, as the publish snapshot reads it back.
+ * Credits and grade points arrive from NUMERIC columns, so they are coerced.
+ */
+export interface LockedCourseRow {
+  offeringId: string;
+  credits: number | string | null;
+  gradePoints: number | string | null;
+  isComplete: boolean;
+}
+
+/**
+ * SGPA and earned credits for a term, computed from the locked course results
+ * themselves.
+ *
+ * The publish snapshot used to rebuild hollow `ResultCourse` shells (no marks)
+ * and hand them to `computeSemesterResults`, which recomputes every course from
+ * its marks — so every shell scored `null`, no course was complete, and the
+ * SGPA was null for good. A term could never be final. This reads the locked
+ * rows, which already carry the grade points and credits, and weights them the
+ * same way `computeSemesterResults` does: complete courses only, credits as the
+ * weight, a fail earning no credit.
+ */
+export function summariseLockedTerm(rows: LockedCourseRow[]): { sgpa: number | null; creditsEarned: number } {
+  let credits = 0;
+  let points = 0;
+  let earned = 0;
+  for (const row of rows) {
+    const rowCredits = Number(row.credits);
+    const rowPoints = Number(row.gradePoints);
+    if (!row.isComplete) continue;
+    if (!Number.isFinite(rowCredits) || rowCredits <= 0) continue;
+    if (!Number.isFinite(rowPoints)) continue;
+    credits += rowCredits;
+    points += rowPoints * rowCredits;
+    if (rowPoints > 0) earned += rowCredits;
+  }
+  return {
+    sgpa: credits > 0 ? round2(points / credits) : null,
+    creditsEarned: round2(earned),
+  };
 }
 
 /**

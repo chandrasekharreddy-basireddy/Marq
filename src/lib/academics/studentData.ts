@@ -1,6 +1,7 @@
 import { getSupabaseAdmin } from "@/lib/db/supabase";
 import type { ResultCourse, ResultMark } from "@/lib/academics/results";
 import type { CourseType } from "@/lib/academics/results";
+import { attachPendingAssessments } from "@/lib/academics/results";
 
 type Supabase = ReturnType<typeof getSupabaseAdmin>;
 
@@ -131,6 +132,57 @@ export async function loadStudentCourses(
       sectionLabel: offering.section_label,
       marks: [mark],
     });
+  }
+
+  /**
+   * The rest of each offering's plan, as pending marks.
+   *
+   * The query above is driven by `marks`, so an assessment nobody has uploaded
+   * a cell for has no row to travel on and disappeared from the course. What
+   * was left became the whole denominator: one quiz of four graded read as a
+   * complete course, earned a grade, and entered the SGPA. Every assessment of
+   * every offering the student holds marks for is attached here instead.
+   */
+  const offeringIds = Array.from(byOffering.keys());
+  if (offeringIds.length > 0) {
+    const { data: planRows } = await supabase
+      .from("assessments")
+      .select("id, title, max_marks, weightage_pct, offering_id, group_id, assessment_groups(name, weight_pct, best_of_n)")
+      .in("offering_id", offeringIds);
+
+    const planByOffering = new Map<string, ResultMark[]>();
+    for (const raw of planRows ?? []) {
+      const row = raw as unknown as {
+        id: string;
+        title: string;
+        max_marks: number;
+        weightage_pct: number;
+        offering_id: string;
+        group_id?: string | null;
+        assessment_groups?: { name?: string; weight_pct?: number | string | null; best_of_n?: number | null } | null;
+      };
+      const groupWeight = row.assessment_groups?.weight_pct;
+      const planMark: ResultMark = {
+        assessmentId: row.id,
+        assessmentTitle: row.title,
+        maxMarks: Number(row.max_marks),
+        weightagePct: Number(row.weightage_pct),
+        score: null,
+        attendanceStatus: "pending",
+        groupId: row.group_id ?? null,
+        groupName: row.assessment_groups?.name ?? null,
+        groupWeightPct:
+          groupWeight === null || groupWeight === undefined ? null : Number(groupWeight) || null,
+        groupBestOf: row.assessment_groups?.best_of_n ?? null,
+      };
+      const list = planByOffering.get(row.offering_id) ?? [];
+      list.push(planMark);
+      planByOffering.set(row.offering_id, list);
+    }
+
+    for (const [offeringId, course] of byOffering) {
+      course.marks = attachPendingAssessments(course.marks, planByOffering.get(offeringId) ?? []);
+    }
   }
 
   return Array.from(byOffering.values());

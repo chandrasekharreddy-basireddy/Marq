@@ -61,6 +61,26 @@ export async function resolveOfferingAccess(
   return { allowed: false, isOwner: false, role };
 }
 
+/** Every offering in one school — a Dean's oversight scope. */
+export async function offeringIdsForSchool(schoolCode: string): Promise<string[]> {
+  const target = schoolCode.trim().toUpperCase();
+  if (!target) return [];
+  const supabase = getSupabaseAdmin();
+  const { data } = await supabase
+    .from("course_offerings")
+    .select("id, courses!inner(school_code)");
+  const ids: string[] = [];
+  for (const row of data ?? []) {
+    const code = String(
+      (row as unknown as { courses?: { school_code?: string | null } }).courses?.school_code ?? ""
+    ).toUpperCase();
+    // School codes are stored in mixed case ('SoAI'), so compare case-folded —
+    // the same rule resolveOfferingAccess uses for a Dean.
+    if (code === target) ids.push((row as unknown as { id: string }).id);
+  }
+  return ids;
+}
+
 /** Every offering id a teaching user is attached to (owner, co-teacher or TA). */
 export async function offeringIdsForUser(userId: string, role: Role): Promise<string[] | null> {
   if (role !== "faculty" && role !== "ta") return null;

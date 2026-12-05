@@ -12,7 +12,7 @@ import {
   loadOffering,
   loadRoster,
 } from "@/lib/academics/offeringData";
-import { computeCourseResult, computeSemesterResults, isTermFinal } from "@/lib/academics/results";
+import { computeCourseResult, isTermFinal, summariseLockedTerm } from "@/lib/academics/results";
 
 export const maxDuration = 60;
 
@@ -271,28 +271,21 @@ async function snapshotResults(offeringId: string, semester: string, actorId: st
 
       const semRows = Array.from(byStudent.entries()).map(([studentId, own]) => {
         const list2 = (allLocked ?? []).filter((r) => r.student_id === studentId);
-        const courses = (list2.length > 0 ? list2 : own).map((r) => ({
+        // The locked rows are the snapshot. They carry the grade points and
+        // credits, so the SGPA is read off them directly: handing hollow
+        // course shells to computeSemesterResults made it recompute each course
+        // from an empty mark list, score it null, find nothing complete and
+        // return a null SGPA — every term stayed open for good.
+        const locked = (list2.length > 0 ? list2 : own).map((r) => ({
           offeringId: (r.offering_id as string | undefined) ?? offeringId,
-          courseCode: "",
-          courseTitle: "",
-          credits: r.credits,
-          courseType: "core" as const,
-          semester,
-          marks: [],
-          pct: r.pct === null ? null : Number(r.pct),
-          completedPct: r.pct === null ? null : Number(r.pct),
-          grade: r.grade,
-          gradePoints: r.grade_points,
-          totalWeight: 0,
-          completedWeight: 0,
-          remainingWeight: 0,
-          isComplete: r.is_complete,
-          targets: [],
+          credits: (r.credits as number | string | null) ?? null,
+          gradePoints: (r.grade_points as number | string | null) ?? null,
+          isComplete: Boolean(r.is_complete),
         }));
-        const summary = computeSemesterResults(courses as never)[0];
+        const summary = summariseLockedTerm(locked);
         const final = isTermFinal(
           enrolled.filter((e) => e.student_id === studentId).map((e) => e.offering_id),
-          courses.map((c) => ({ offeringId: c.offeringId, isComplete: c.isComplete }))
+          locked.map((c) => ({ offeringId: c.offeringId, isComplete: c.isComplete }))
         );
         return {
           student_id: studentId,
@@ -300,9 +293,9 @@ async function snapshotResults(offeringId: string, semester: string, actorId: st
           // Null rather than a number nobody can defend: the transcript shows
           // "incomplete" instead of a fabricated SGPA. A term is final only
           // once every enrolled course is locked and complete (policy C-05).
-          sgpa: final ? summary?.sgpa ?? null : null,
-          credits_earned: summary?.creditsEarned ?? 0,
-          is_complete: final && (summary?.sgpa ?? null) !== null,
+          sgpa: final ? summary.sgpa : null,
+          credits_earned: summary.creditsEarned,
+          is_complete: final && summary.sgpa !== null,
           computed_at: new Date().toISOString(),
           locked_at: new Date().toISOString(),
         };

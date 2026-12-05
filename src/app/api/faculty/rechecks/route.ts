@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getSupabaseAdmin } from "@/lib/db/supabase";
 import { requireRoles, jsonError } from "@/lib/auth/guard";
-import { offeringIdsForUser } from "@/lib/auth/offeringAccess";
+import { offeringIdsForSchool, offeringIdsForUser } from "@/lib/auth/offeringAccess";
 
 /**
  * GET /api/faculty/rechecks
@@ -16,13 +16,21 @@ export async function GET(req: NextRequest) {
   const supabase = getSupabaseAdmin();
 
   let offeringIds: string[] | null = null;
-  if (guard.role === "dean" && !guard.schoolCode) {
-    return NextResponse.json({ tickets: [] });
-  }
-  if (guard.role === "faculty" || guard.role === "ta" || guard.role === "dean") {
-    offeringIds = await offeringIdsForUser(guard.id, guard.role as never);
+  if (guard.role === "dean") {
+    // A Dean sees their own school's queue. `offeringIdsForUser` returns null
+    // for every oversight role, so the old branch asked it for a Dean, got null
+    // and answered "no tickets" — a Dean's recheck queue was always empty.
+    if (!guard.schoolCode) {
+      return NextResponse.json({ tickets: [] }, { headers: { "Cache-Control": "no-store, private" } });
+    }
+    offeringIds = await offeringIdsForSchool(guard.schoolCode);
+    if (offeringIds.length === 0) {
+      return NextResponse.json({ tickets: [] }, { headers: { "Cache-Control": "no-store, private" } });
+    }
+  } else if (guard.role === "faculty" || guard.role === "ta") {
+    offeringIds = await offeringIdsForUser(guard.id, guard.role);
     if (!offeringIds || offeringIds.length === 0) {
-      return NextResponse.json({ tickets: [] });
+      return NextResponse.json({ tickets: [] }, { headers: { "Cache-Control": "no-store, private" } });
     }
   }
 

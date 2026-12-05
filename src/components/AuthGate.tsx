@@ -25,6 +25,7 @@ export function AuthGate({ onAuthenticated }: AuthGateProps) {
   const [email, setEmail] = useState("");
   const [fullName, setFullName] = useState("");
   const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
   const [otp, setOtp] = useState("");
   const [prn, setPrn] = useState("");
   const [loading, setLoading] = useState(false);
@@ -246,7 +247,9 @@ export function AuthGate({ onAuthenticated }: AuthGateProps) {
       <div className="auth-col">
         <div className="flex items-start justify-between">
           <div className="auth-brand">
-            <span className="sq">M</span>Marq
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img className="brand-logo" src="/saiu-logo-light.png" alt="Sai University" />
+            <span className="brand-name">Marq</span>
           </div>
           <ThemeToggle />
         </div>
@@ -395,7 +398,7 @@ export function AuthGate({ onAuthenticated }: AuthGateProps) {
                     <input
                       id="auth-password"
                       ref={passwordRef}
-                      type="password"
+                      type={showPassword ? "text" : "password"}
                       autoComplete="current-password"
                       autoFocus
                       value={password}
@@ -406,8 +409,15 @@ export function AuthGate({ onAuthenticated }: AuthGateProps) {
                       aria-describedby={fieldError ? "auth-password-error" : undefined}
                       aria-invalid={Boolean(fieldError)}
                       className={`auth-input ${fieldError ? "bad" : ""}`}
-                      placeholder="Your password"
-                    />
+                      placeholder="Your password"/>
+                    <button
+                      type="button"
+                      aria-label={showPassword ? "Hide password" : "Show password"}
+                      onClick={() => setShowPassword((v) => !v)}
+                      className="password-eye"
+                    >
+                      {showPassword ? "Hide" : "Show"}
+                    </button>
                     {fieldError && (
                       <p id="auth-password-error" className="auth-field-error">
                         {fieldError}
@@ -492,7 +502,7 @@ export function AuthGate({ onAuthenticated }: AuthGateProps) {
                 </label>
                 <input
                   id="signup-password"
-                  type="password"
+                  type={showPassword ? "text" : "password"}
                   autoComplete="new-password"
                   required
                   minLength={10}
@@ -502,8 +512,15 @@ export function AuthGate({ onAuthenticated }: AuthGateProps) {
                     setFieldError(null);
                   }}
                   className="auth-input"
-                  placeholder="At least 10 characters, with a number"
-                />
+                  placeholder="At least 10 characters, with a number"/>
+                    <button
+                      type="button"
+                      aria-label={showPassword ? "Hide password" : "Show password"}
+                      onClick={() => setShowPassword((v) => !v)}
+                      className="password-eye"
+                    >
+                      {showPassword ? "Hide" : "Show"}
+                    </button>
                 <p className="mt-1.5 text-[11px] text-ink-muted">
                   One uppercase letter, one lowercase letter and one number.
                 </p>
@@ -657,15 +674,22 @@ export function AuthGate({ onAuthenticated }: AuthGateProps) {
                 </label>
                 <input
                   id="reset-password"
-                  type="password"
+                  type={showPassword ? "text" : "password"}
                   autoComplete="new-password"
                   required
                   minLength={10}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   className="auth-input"
-                  placeholder="At least 10 characters"
-                />
+                  placeholder="At least 10 characters"/>
+                    <button
+                      type="button"
+                      aria-label={showPassword ? "Hide password" : "Show password"}
+                      onClick={() => setShowPassword((v) => !v)}
+                      className="password-eye"
+                    >
+                      {showPassword ? "Hide" : "Show"}
+                    </button>
               </div>
               <button type="submit" className="auth-btn" disabled={loading}>
                 {loading ? "Updating…" : "Reset password"}

@@ -151,6 +151,39 @@
   background: rgb(var(--ink));
   color: rgb(var(--canvas));
 }
+
+/* The university's own mark, with the product name beside it. */
+.auth-brand .brand-logo {
+  height: 26px;
+  width: auto;
+  display: block;
+}
+.auth-brand .brand-name {
+  font-family: var(--font-display);
+  font-size: 17px;
+  letter-spacing: -0.01em;
+  color: rgb(var(--ink));
+}
+
+/* Show / hide on every password field. */
+.password-eye {
+  align-self: flex-end;
+  margin-top: -30px;
+  margin-right: 10px;
+  padding: 2px 8px;
+  border-radius: 6px;
+  font-family: var(--font-ui);
+  font-size: 11.5px;
+  font-weight: 600;
+  color: rgb(var(--ink-muted));
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+  z-index: 1;
+}
+.password-eye:hover {
+  color: rgb(var(--ink));
+}
 .auth-body {
   margin-top: 40px;
   width: 100%;

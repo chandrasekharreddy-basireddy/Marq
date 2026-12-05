@@ -117,6 +117,21 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "You cannot change marks for this offering." }, { status: 403 });
   }
 
+  // A frozen semester accepts no new results and no rewritten weights.
+  {
+    const { data: term } = await supabase
+      .from("semesters")
+      .select("is_locked")
+      .eq("name", offering.semester)
+      .maybeSingle();
+    if (term?.is_locked) {
+      return NextResponse.json(
+        { error: `${offering.semester} is frozen. Ask the exam cell to reopen it.` },
+        { status: 423 }
+      );
+    }
+  }
+
   const from = (assessment.workflow_state as string) ?? (assessment.status === "published" ? "published" : "draft");
   const allowed = TRANSITIONS[`${user.role}:${from}`] ?? [];
   if (!allowed.includes(parsed.data.action)) {

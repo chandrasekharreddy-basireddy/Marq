@@ -18,7 +18,7 @@ export async function linkOrCreateStudent(params: {
   fullName: string;
   prn?: string | null;
   schoolCode: string | null;
-}): Promise<{ linked: boolean; created: boolean }> {
+}): Promise<{ linked: boolean; created: boolean; pendingClaims: number }> {
   const supabase = getSupabaseAdmin();
   const { userId, email, fullName, schoolCode } = params;
 
@@ -28,9 +28,10 @@ export async function linkOrCreateStudent(params: {
     .select("id")
     .eq("user_id", userId)
     .maybeSingle();
-  if (existing) return { linked: true, created: false };
+  if (existing) return { linked: true, created: false, pendingClaims: 0 };
 
   const prn = params.prn?.trim().toUpperCase() ?? "";
+  let pendingClaims = 0;
   const validPrn = PRN_PATTERN.test(prn) ? prn : null;
 
   const finders: Array<[string, string]> = [];
@@ -49,16 +50,26 @@ export async function linkOrCreateStudent(params: {
     const row = rows?.[0];
     if (!row) continue;
     if (row.user_id && row.user_id !== userId) continue; // somebody else's record
-    if (row.email && row.email.toLowerCase() !== email.toLowerCase()) continue;
+    // A row with no email cannot be proven to belong to this account: PRNs are
+    // sequential, so guessing one must not hand over another student's marks.
+    if (!row.email) {
+      const { error: markErr } = await supabase
+        .from("students")
+        .update({ claimed_pending_email: email })
+        .eq("id", row.id);
+      if (!markErr) pendingClaims++;
+      continue;
+    }
+    if (row.email.toLowerCase() !== email.toLowerCase()) continue;
 
     await supabase
       .from("students")
       .update({ user_id: userId, email: row.email ?? email })
       .eq("id", row.id);
-    return { linked: true, created: false };
+    return { linked: true, created: false, pendingClaims };
   }
 
-  if (!schoolCode) return { linked: false, created: false };
+  if (!schoolCode) return { linked: false, created: false, pendingClaims };
 
   const { error } = await supabase.from("students").insert({
     user_id: userId,
@@ -69,5 +80,5 @@ export async function linkOrCreateStudent(params: {
     prn: validPrn,
   });
 
-  return { linked: !error, created: !error };
+  return { linked: !error, created: !error, pendingClaims };
 }

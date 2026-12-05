@@ -172,7 +172,9 @@ export function computeCourseResult(course: ResultCourse): CourseResult {
   const grouped = computeGroupedResult(course);
   if (grouped.pct !== null) {
     const grade = grouped.hasWithheld ? "I" : gradeFor(grouped.pct, cutoffs);
-    const points = grade ? (cutoffs as unknown as Record<string, number>)[grade] : undefined;
+    // The cutoff map holds percentages (90 for O), not points (10 for O). Reading
+    // points from it made every SGPA and CGPA 40-90 on a 10-point scale.
+    const points = grade ? OFFICIAL_GRADE_POINTS[grade] : undefined;
     return {
       offeringId: course.offeringId,
       courseCode: course.courseCode,

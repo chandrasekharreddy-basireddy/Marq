@@ -99,6 +99,21 @@ export async function POST(req: NextRequest, ctx: Ctx) {
     if (!access.allowed) return NextResponse.json({ error: "You are not assigned to this offering." }, { status: 403 });
   }
 
+  // A frozen semester accepts no new results and no rewritten weights.
+  {
+    const { data: term } = await supabase
+      .from("semesters")
+      .select("is_locked")
+      .eq("name", offering.semester)
+      .maybeSingle();
+    if (term?.is_locked) {
+      return NextResponse.json(
+        { error: `${offering.semester} is frozen. Ask the exam cell to reopen it.` },
+        { status: 423 }
+      );
+    }
+  }
+
   // Clear the old plan, then write the new one in order.
   await supabase.from("assessment_groups").delete().eq("offering_id", offeringId);
 

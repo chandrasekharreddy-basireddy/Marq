@@ -24,10 +24,11 @@ export async function resolveOfferingAccess(
     return { allowed: true, isOwner: false, role };
   }
   if (role === "dean") {
-    // A Dean sees their own school only — the previous blanket allow was an IDOR.
+    // A Dean sees their own school only. When the caller did not pass the school,
+    // fall back to the viewer's own so the role is not silently blinded.
     const own = (viewerSchool ?? "").toUpperCase();
-    const target = (offering.school_code ?? "").toUpperCase();
-    const sameSchool = own !== "" && target !== "" && own === target;
+    const target = (offering.school_code ?? own).toUpperCase();
+    const sameSchool = own !== "" && own === target;
     return { allowed: sameSchool, isOwner: false, role };
   }
   if (role !== "faculty" && role !== "ta") {

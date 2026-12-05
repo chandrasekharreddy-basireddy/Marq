@@ -10,7 +10,7 @@ const createSchema = z.discriminatedUnion("kind", [
     kind: z.literal("school"),
     code: z.string().trim().min(2).max(12),
     name: z.string().trim().min(3).max(120),
-    emailSubdomain: z.string().trim().min(2).max(20),
+    emailSubdomain: z.string().trim().min(2).max(80),
   }),
   z.object({
     kind: z.literal("department"),
@@ -51,17 +51,37 @@ export async function POST(req: NextRequest) {
 
   const parsed = createSchema.safeParse(body);
   if (!parsed.success) {
-    return NextResponse.json({ error: "Some details are missing or invalid." }, { status: 400 });
+    const first = parsed.error.issues[0];
+    const field = String(first?.path?.[0] ?? "details");
+    return NextResponse.json(
+      { error: `Check the ${field}: ${first?.message ?? "invalid value"}.` },
+      { status: 400 }
+    );
   }
 
   const supabase = getSupabaseAdmin();
   const input = parsed.data;
 
   if (input.kind === "school") {
+    // Accept "sol", "@sol", or the full "@sol.saiuniversity.edu.in" — people
+    // paste the address they actually use, and a domain is not a subdomain.
+    const subdomain = input.emailSubdomain
+      .replace(/^@/, "")
+      .split("@")
+      .pop()!
+      .split(".")[0]
+      .trim()
+      .toLowerCase();
+    if (!/^[a-z0-9][a-z0-9-]{1,19}$/.test(subdomain)) {
+      return NextResponse.json(
+        { error: "The email subdomain should look like \"sol\" (from @sol.saiuniversity.edu.in)." },
+        { status: 400 }
+      );
+    }
     const { error } = await supabase.from("schools").insert({
       code: input.code.toUpperCase(),
       name: input.name,
-      email_subdomain: input.emailSubdomain.toLowerCase(),
+      email_subdomain: subdomain,
     });
     if (error) {
       return NextResponse.json(

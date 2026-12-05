@@ -88,6 +88,7 @@ export function StructureManager({ demoMode }: { demoMode?: boolean }) {
       <h3 className="font-serif text-lg font-semibold">Institution structure</h3>
       <p className="mt-1 text-xs text-ink-muted">
         Schools, departments and sections. Build these first — courses and offerings hang off them.
+        The subdomain is the part before saiuniversity.edu.in, so <span className="font-mono">sol</span> for @sol.saiuniversity.edu.in.
       </p>
 
       {error && (
@@ -128,14 +129,14 @@ export function StructureManager({ demoMode }: { demoMode?: boolean }) {
             className="w-64 rounded border border-line bg-surface px-2 py-1 text-xs text-ink"
           />
           <input
-            placeholder="Email subdomain (scds)"
+            placeholder="Subdomain (sol)"
             value={schoolForm.emailSubdomain}
             onChange={(e) => setSchoolForm({ ...schoolForm, emailSubdomain: e.target.value })}
             className="w-40 rounded border border-line bg-surface px-2 py-1 text-xs text-ink"
           />
           <button
             onClick={() => submit({ kind: "school", ...schoolForm })}
-            className="rounded-md bg-ink px-3 py-1 text-xs font-semibold text-white"
+            className="rounded-md bg-academic px-3 py-1 text-xs font-semibold text-white"
           >
             Add school
           </button>
@@ -187,7 +188,7 @@ export function StructureManager({ demoMode }: { demoMode?: boolean }) {
           />
           <button
             onClick={() => submit({ kind: "department", ...deptForm })}
-            className="rounded-md bg-ink px-3 py-1 text-xs font-semibold text-white"
+            className="rounded-md bg-academic px-3 py-1 text-xs font-semibold text-white"
           >
             Add department
           </button>
@@ -234,7 +235,7 @@ export function StructureManager({ demoMode }: { demoMode?: boolean }) {
           />
           <button
             onClick={() => submit({ kind: "section", ...sectionForm })}
-            className="rounded-md bg-ink px-3 py-1 text-xs font-semibold text-white"
+            className="rounded-md bg-academic px-3 py-1 text-xs font-semibold text-white"
           >
             Add section
           </button>

@@ -97,16 +97,20 @@ export async function GET() {
     const a = row.assessments;
     const group = a.assessment_groups ?? null;
     const max = Number(a.max_marks) || 0;
-    const score = row.score === null ? null : Number(row.score);
+    // A withheld mark is deliberately hidden from the student. Sending the score
+    // (or a percentage computed from it) would give it straight back.
+    const withheld = row.attendance_status === "withheld";
+    const score = withheld || row.score === null ? null : Number(row.score);
     return {
       ...raw,
+      score,
       markId: row.id,
       groupName: group?.name ?? null,
       groupWeightPct: group ? Number(group.weight_pct) : null,
       groupBestOf: group?.best_of_n ?? null,
       maxMarks: max,
       pct: score !== null && max > 0 ? Math.round((score / max) * 1000) / 10 : null,
-      counted: true, // corrected below, once the whole group is known
+      counted: !withheld, // corrected below, once the whole group is known
     };
   });
 
@@ -120,9 +124,11 @@ export async function GET() {
     groups.set(key, list);
   }
   for (const [, list] of groups) {
+    // Withheld marks never take a "counted" slot.
+    const rankable = list.filter((m) => (m as unknown as { counted: boolean }).counted);
     const bestOf = list[0].groupBestOf ?? list.length;
-    if (bestOf >= list.length) continue;
-    const ranked = [...list].sort((a, b) => (b.pct ?? -1) - (a.pct ?? -1));
+    if (bestOf >= rankable.length) continue;
+    const ranked = [...rankable].sort((a, b) => (b.pct ?? -1) - (a.pct ?? -1));
     ranked.slice(bestOf).forEach((m) => {
       (m as unknown as { counted: boolean }).counted = false;
     });

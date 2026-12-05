@@ -21,16 +21,19 @@ export async function GET(req: NextRequest) {
 
   const { data: ownMarks } = await supabase
     .from("marks")
-    .select("assessment_id, score, assessments!inner(id, max_marks, status)")
+    .select("assessment_id, score, attendance_status, assessments!inner(id, max_marks, status)")
     .eq("student_id", student.id)
     .eq("assessments.status", "published")
     .eq("assessments.show_class_stats", true);
 
-  const own = (ownMarks ?? []) as unknown as Array<{
+  const own = ((ownMarks ?? []) as unknown as Array<{
     assessment_id: string;
     score: number | null;
+    attendance_status: string;
     assessments: { id: string; max_marks: number };
-  }>;
+    // A withheld mark has no score the student may see; placing it against the
+    // cohort distribution would hand the raw score back as a percentile.
+  }>).filter((m) => m.attendance_status !== "withheld");
 
   if (own.length === 0) return NextResponse.json({ stats: {} });
 

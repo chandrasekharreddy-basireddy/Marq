@@ -29,10 +29,12 @@ export async function sendBrevoOtpEmail(params: SendOtpEmailParams): Promise<{
   const senderName = process.env.BREVO_SENDER_NAME || "Marq — Sai University Portal";
 
   const templateType = params.purpose === "signup_verify" ? "signup_otp" : "password_reset_otp";
+  // The code goes in the body only. A subject line is shown on lock screens and
+  // logged in email_outbox.subject in clear text, so it must not carry the OTP.
   const subject =
     params.purpose === "signup_verify"
-      ? `${params.otpCode} is your Marq verification code`
-      : `${params.otpCode} — Reset your Marq password`;
+      ? "Your Marq verification code"
+      : "Reset your Marq password";
 
   const supabase = getSupabaseAdmin();
 

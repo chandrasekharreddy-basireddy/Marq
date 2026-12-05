@@ -115,8 +115,54 @@ export async function POST(req: NextRequest, ctx: Ctx) {
     }
   }
 
-  // Clear the old plan, then write the new one in order.
-  await supabase.from("assessment_groups").delete().eq("offering_id", offeringId);
+  // Everything that can refuse this request is settled before anything is
+  // removed. A 409 used to arrive after the old plan had already been deleted,
+  // leaving the course with no plan at all.
+  const { data: oldGroups } = await supabase
+    .from("assessment_groups")
+    .select("id")
+    .eq("offering_id", offeringId);
+  const oldGroupIds = (oldGroups ?? []).map((g) => g.id as string);
+
+  const titles = parsed.data.groups.flatMap((g) => g.assessments.map((a) => a.title));
+  const { data: existingRows, error: existingErr } = await supabase
+    .from("assessments")
+    .select("id, title, workflow_state, group_id")
+    .eq("offering_id", offeringId)
+    .in("title", titles);
+  if (existingErr) {
+    return NextResponse.json({ error: "Could not read the current assessments." }, { status: 500 });
+  }
+
+  const byTitle = new Map<string, { id: string; workflow_state: string | null; group_id: string | null }>();
+  for (const row of existingRows ?? []) {
+    byTitle.set(row.title as string, {
+      id: row.id as string,
+      workflow_state: (row.workflow_state as string) ?? null,
+      group_id: (row.group_id as string) ?? null,
+    });
+  }
+  for (const [title, row] of byTitle) {
+    if (["submitted", "approved", "published"].includes(row.workflow_state ?? "")) {
+      return NextResponse.json(
+        { error: `"${title}" is already ${row.workflow_state}. Recall it before changing the plan.` },
+        { status: 409 }
+      );
+    }
+  }
+
+  // Write the new plan first and retire the old groups only once it is saved,
+  // so a failure part-way leaves the previous plan intact.
+  const createdGroupIds: string[] = [];
+  const movedAssessments: Array<{ id: string; group_id: string | null }> = [];
+  const rollback = async () => {
+    for (const row of movedAssessments) {
+      await supabase.from("assessments").update({ group_id: row.group_id }).eq("id", row.id);
+    }
+    if (createdGroupIds.length > 0) {
+      await supabase.from("assessment_groups").delete().in("id", createdGroupIds);
+    }
+  };
 
   let position = 0;
   for (const group of parsed.data.groups) {
@@ -133,31 +179,26 @@ export async function POST(req: NextRequest, ctx: Ctx) {
       .single();
 
     if (groupErr || !created) {
+      await rollback();
       return NextResponse.json({ error: `Could not save the group "${group.name}".` }, { status: 500 });
     }
+    createdGroupIds.push(created.id as string);
 
     for (const assessment of group.assessments) {
-      const { data: existing } = await supabase
-        .from("assessments")
-        .select("id, workflow_state")
-        .eq("offering_id", offeringId)
-        .eq("title", assessment.title)
-        .maybeSingle();
-
-      if (existing && ["submitted", "approved", "published"].includes((existing.workflow_state as string) ?? "")) {
-        return NextResponse.json(
-          { error: `"${assessment.title}" is already ${existing.workflow_state}. Recall it before changing the plan.` },
-          { status: 409 }
-        );
-      }
+      const existing = byTitle.get(assessment.title);
 
       if (existing) {
-        await supabase
+        movedAssessments.push({ id: existing.id, group_id: existing.group_id });
+        const { error: updErr } = await supabase
           .from("assessments")
           .update({ max_marks: assessment.maxMarks, group_id: created.id })
           .eq("id", existing.id);
+        if (updErr) {
+          await rollback();
+          return NextResponse.json({ error: `Could not update "${assessment.title}".` }, { status: 500 });
+        }
       } else {
-        await supabase.from("assessments").insert({
+        const { error: insErr } = await supabase.from("assessments").insert({
           offering_id: offeringId,
           title: assessment.title,
           max_marks: assessment.maxMarks,
@@ -167,8 +208,17 @@ export async function POST(req: NextRequest, ctx: Ctx) {
           workflow_state: "draft",
           group_id: created.id,
         });
+        if (insErr) {
+          await rollback();
+          return NextResponse.json({ error: `Could not add "${assessment.title}".` }, { status: 500 });
+        }
       }
     }
+  }
+
+  // The new plan is in place; drop the groups it replaced.
+  if (oldGroupIds.length > 0) {
+    await supabase.from("assessment_groups").delete().in("id", oldGroupIds);
   }
 
   return NextResponse.json({
@@ -186,6 +236,29 @@ export async function GET(req: NextRequest, ctx: Ctx) {
 
   const { id: offeringId } = await ctx.params;
   const supabase = getSupabaseAdmin();
+
+  const { data: offering } = await supabase
+    .from("course_offerings")
+    .select("id, faculty_user_id, courses!inner(school_code)")
+    .eq("id", offeringId)
+    .maybeSingle();
+  if (!offering) return NextResponse.json({ error: "Offering not found." }, { status: 404 });
+
+  // The plan names every assessment in the course, so only people attached to
+  // the course may read it.
+  const access = await resolveOfferingAccess(
+    user.id,
+    user.role,
+    {
+      id: offering.id as string,
+      faculty_user_id: offering.faculty_user_id as string | null,
+      school_code: (offering.courses as unknown as { school_code: string }).school_code,
+    },
+    user.schoolCode
+  );
+  if (!access.allowed) {
+    return NextResponse.json({ error: "You are not assigned to this offering." }, { status: 403 });
+  }
 
   const [{ data: groups }, { data: assessments }] = await Promise.all([
     supabase

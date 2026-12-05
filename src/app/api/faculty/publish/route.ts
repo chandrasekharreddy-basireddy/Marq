@@ -300,21 +300,35 @@ async function notifyStudents(
   const course = `${offering.courses.code} · ${offering.courses.title}`;
   const appUrl = process.env.APP_URL || "https://marq.saiuniversity.edu.in";
 
+  // Enqueue rather than send: publishing 400 students must not run 400 mail
+  // calls inside a 60-second budget. The cron job drains the queue.
+  const rows = recipients.map((r) => {
+    const mail = marksPublishedEmail({
+      name: r.full_name,
+      courseTitle: offering.courses.title,
+      courseCode: offering.courses.code,
+      assessmentTitles: [assessmentTitle],
+      appUrl,
+    });
+    return {
+      to_email: (r as { email?: string | null }).email ?? "",
+      to_name: r.full_name,
+      template_type: "marks_published",
+      subject: mail.subject,
+      html: mail.html,
+      text: mail.text,
+    };
+  }).filter((r) => r.to_email);
+
+  if (rows.length > 0) {
+    await supabase.from("email_queue").insert(rows);
+  }
+
   await notifyUsers({
     userIds: recipients.map((s) => s.user_id as string),
     kind: "marks_published",
     title: `${assessmentTitle} published`,
     body: `${course} — your marks are in the ledger.`,
     link: "/",
-    // One publish must never consume the day's Brevo allowance.
-    maxEmails: 100,
-    email: (user) =>
-      marksPublishedEmail({
-        name: user.fullName,
-        courseTitle: offering.courses.title,
-        courseCode: offering.courses.code,
-        assessmentTitles: [assessmentTitle],
-        appUrl,
-      }),
   });
 }

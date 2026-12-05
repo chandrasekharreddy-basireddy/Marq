@@ -1,4 +1,5 @@
 {
-  "regions": ["bom1"],
-  "framework": "nextjs"
+  "crons": [
+    { "path": "/api/cron/drain-email", "schedule": "*/5 * * * *" }
+  ]
 }

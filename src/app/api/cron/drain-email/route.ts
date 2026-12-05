@@ -1,0 +1,64 @@
+import { NextRequest, NextResponse } from "next/server";
+import { getSupabaseAdmin } from "@/lib/db/supabase";
+import { sendTransactionalEmail } from "@/lib/notify/email";
+
+export const maxDuration = 60;
+
+/**
+ * Drains the email queue.
+ *
+ * Publishing enqueues; this sends. A 400-student publish therefore costs one
+ * insert instead of 400 sequential API calls inside a 60-second budget.
+ * Protected by CRON_SECRET so it cannot be triggered from the internet.
+ */
+export async function GET(req: NextRequest) {
+  const secret = process.env.CRON_SECRET;
+  const auth = req.headers.get("authorization");
+  if (secret && auth !== `Bearer ${secret}`) {
+    return NextResponse.json({ error: "Unauthorized." }, { status: 401 });
+  }
+
+  const supabase = getSupabaseAdmin();
+  const { data: batch } = await supabase
+    .from("email_queue")
+    .select("id, to_email, to_name, template_type, subject, html, text, attempts")
+    .eq("status", "pending")
+    .order("created_at")
+    .limit(40);
+
+  let sent = 0;
+  let failed = 0;
+
+  for (const row of batch ?? []) {
+    await supabase.from("email_queue").update({ status: "sending" }).eq("id", row.id);
+    const result = await sendTransactionalEmail({
+      toEmail: row.to_email,
+      toName: row.to_name ?? undefined,
+      templateType: row.template_type,
+      subject: row.subject,
+      html: row.html,
+      text: row.text,
+    } as never);
+
+    if (result.ok) {
+      sent++;
+      await supabase
+        .from("email_queue")
+        .update({ status: "sent", sent_at: new Date().toISOString() })
+        .eq("id", row.id);
+    } else {
+      failed++;
+      const attempts = Number(row.attempts ?? 0) + 1;
+      await supabase
+        .from("email_queue")
+        .update({
+          status: attempts >= 3 ? "failed" : "pending",
+          attempts,
+          last_error: (result.error ?? "send failed").slice(0, 300),
+        })
+        .eq("id", row.id);
+    }
+  }
+
+  return NextResponse.json({ ok: true, sent, failed, remaining: (batch ?? []).length - sent - failed });
+}

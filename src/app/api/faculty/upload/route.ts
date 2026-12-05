@@ -11,18 +11,6 @@ const ALLOWED_EXTENSIONS = new Set([".xlsx", ".xls", ".csv"]);
 // Committing a full class sheet writes hundreds of mark cells; the default 10s limit is not enough.
 export const maxDuration = 60;
 
-// PostgREST accepts a large batch, but keep each request small enough to stay under body/size limits.
-const MARK_UPSERT_CHUNK = 500;
-
-type PendingMarkRow = {
-  assessment_id: string;
-  student_id: string;
-  score: number | null;
-  attendance_status: string;
-  updated_by: string;
-  updated_at: string;
-};
-
 async function assertOfferingUploadAccess(
   supabase: ReturnType<typeof getSupabaseAdmin>,
   user: { id: string; role: string },
@@ -212,7 +200,7 @@ export async function POST(req: NextRequest) {
   const supabase = getSupabaseAdmin();
   const { data: offering } = await supabase
     .from("course_offerings")
-    .select("id, faculty_user_id, semester, section_label, section_kind, courses!inner(school_code)")
+    .select("id, faculty_user_id, semester, section_label")
     .eq("id", offeringId)
     .maybeSingle();
 
@@ -333,105 +321,17 @@ export async function POST(req: NextRequest) {
     }
   }
 
-  const { byPrn, byProv, byApp, byEmail } = await getEnrolledStudentMaps(supabase, offeringId);
-
+  // The route writes nothing itself. commit_marksheet() matches each row against
+  // the roster, creates a placeholder for a student who has not registered yet,
+  // enrols them, and upserts the marks — all inside one transaction. Building a
+  // second set of rows here (the old `pendingMarks` map) only duplicated that
+  // work and was never written, and inserting placeholder students here raced
+  // the function's own placeholder path. Both are gone; the counts below come
+  // back from the function.
   let matchedRows = 0;
   let unmatchedRows = 0;
   let provisionalRows = 0;
-  const createdStudentIds: string[] = [];
   let skippedOutOfRange = 0;
-  const nowIso = new Date().toISOString();
-  // De-duplicate by (assessment, student) before writing: Postgres rejects a single
-  // upsert statement that touches the same row twice.
-  const pendingMarks = new Map<string, PendingMarkRow>();
-
-  for (const row of parsed.rows) {
-    const studentId =
-      (row.prn && byPrn.get(row.prn.toUpperCase())) ||
-      (row.provisionalNo && byProv.get(row.provisionalNo.toUpperCase())) ||
-      (row.applicationNo && byApp.get(row.applicationNo.toUpperCase())) ||
-      (row.email && byEmail.get(row.email.toLowerCase())) ||
-      null;
-
-    if (!studentId) {
-      // A student who has not registered yet still has marks. Create a placeholder
-      // record keyed by PRN, enrol it, and let signup link it later — otherwise the
-      // whole row is silently dropped and the mark never reaches the student.
-      const prn = (row.prn ?? row.provisionalNo ?? "").trim().toUpperCase();
-      if (!prn) {
-        unmatchedRows++;
-        continue;
-      }
-      const { data: created, error: createErr } = await supabase
-        .from("students")
-        .insert({
-          prn,
-          full_name: row.fullName ?? prn,
-          email: row.email ?? null,
-          school_code: (offering as unknown as { courses?: { school_code?: string } }).courses?.school_code ?? null,
-          theory_section: offering.section_kind === "theory" ? row.section : null,
-          lab_section: offering.section_kind === "lab" ? row.section : null,
-          batch_year: new Date().getFullYear() + 4,
-        })
-        .select("id")
-        .single();
-
-      if (createErr || !created) {
-        unmatchedRows++;
-        continue;
-      }
-
-      await supabase
-        .from("enrollments")
-        .insert({ student_id: created.id, offering_id: offeringId })
-        .select("id");
-
-      provisionalRows++;
-      matchedRows++;
-      createdStudentIds.push(created.id);
-      // Fall through and write this row's marks against the new record.
-      for (const cell of row.scores) {
-        if (cell.attendanceStatus === "pending" && cell.score === null) continue;
-        const assess = assessmentMap.get(cell.assessmentTitle);
-        if (!assess) continue;
-        const key = `${assess.id}:${created.id}`;
-        if (pendingMarks.has(key)) continue;
-        const max = Number(assess.maxMarks) || 100;
-        if (cell.score !== null && cell.score > max) {
-          skippedOutOfRange++;
-          continue;
-        }
-        pendingMarks.set(key, {
-          assessment_id: assess.id,
-          student_id: created.id,
-          score: cell.score,
-          attendance_status: cell.attendanceStatus,
-          updated_at: nowIso,
-        } as PendingMarkRow);
-      }
-      continue;
-    }
-    matchedRows++;
-
-    for (const cell of row.scores) {
-      // LOGIC FIX: Never overwrite existing marks with blank/pending cells during partial cumulative re-uploads
-      if (cell.attendanceStatus === "pending" && cell.score === null) continue;
-      const assess = assessmentMap.get(cell.assessmentTitle);
-      if (!assess) continue;
-      if (cell.score !== null && cell.score > assess.maxMarks) {
-        skippedOutOfRange++;
-        continue;
-      }
-      pendingMarks.set(`${assess.id}:${studentId}`, {
-        assessment_id: assess.id,
-        student_id: studentId,
-        score: cell.score,
-        attendance_status: cell.attendanceStatus,
-        updated_by: user.id,
-        updated_at: nowIso,
-      });
-    }
-  }
 
   // One transaction for the whole commit. The old path ran a separate upsert per
   // 500 cells, so a failure halfway left assessments with no marks and students
@@ -464,9 +364,12 @@ export async function POST(req: NextRequest) {
   if (commitErr) {
     failedBatches.push(commitErr.message);
   } else {
-    const summary = commitData as { marks?: number; created?: number; matched?: number } | null;
-    updatedCells = Number(summary?.marks ?? 0);
-    if (summary?.created) provisionalRows += Number(summary.created);
+    const result = commitData as { marks?: number; created?: number; matched?: number; skipped?: number } | null;
+    updatedCells = Number(result?.marks ?? 0);
+    provisionalRows = Number(result?.created ?? 0);
+    matchedRows = Number(result?.matched ?? 0) + provisionalRows;
+    skippedOutOfRange = Number(result?.skipped ?? 0);
+    unmatchedRows = Math.max(0, parsed.rows.length - matchedRows);
   }
 
   await supabase.from("upload_audit_logs").insert({

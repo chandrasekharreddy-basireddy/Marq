@@ -16,10 +16,15 @@ export function PwaManager() {
   useEffect(() => {
     if (typeof window === "undefined") return;
 
+    // A page served over plain http, or inside some in-app webviews, has no
+    // navigator.serviceWorker at all. Read it once, through this guard, so the
+    // component mounts instead of throwing before it renders anything.
+    const sw: ServiceWorkerContainer | null =
+      "serviceWorker" in navigator ? navigator.serviceWorker : null;
+
     // Register Service Worker
-    if ("serviceWorker" in navigator) {
-      navigator.serviceWorker
-        .register("/sw.js", { updateViaCache: "none" })
+    if (sw) {
+      sw.register("/sw.js", { updateViaCache: "none" })
         .then((reg) => {
           // Ask for a fresh worker on every load; the served file carries the
           // build stamp, so a new deploy always differs from the cached copy.
@@ -29,7 +34,7 @@ export function PwaManager() {
             const next = reg.installing;
             if (!next) return;
             next.addEventListener("statechange", () => {
-              if (next.state === "installed" && navigator.serviceWorker.controller) {
+              if (next.state === "installed" && sw.controller) {
                 setSwWaiting(next);
               }
             });
@@ -60,11 +65,11 @@ export function PwaManager() {
       reloaded = true;
       window.location.reload();
     };
-    navigator.serviceWorker.addEventListener("controllerchange", onControllerChange);
+    sw?.addEventListener("controllerchange", onControllerChange);
 
     return () => {
       window.removeEventListener("beforeinstallprompt", onBeforeInstall);
-      navigator.serviceWorker.removeEventListener("controllerchange", onControllerChange);
+      sw?.removeEventListener("controllerchange", onControllerChange);
     };
   }, []);
 
@@ -77,7 +82,8 @@ export function PwaManager() {
 
   const handleUpdate = () => {
     if (!swWaiting) return;
-    navigator.serviceWorker?.addEventListener("controllerchange", () => window.location.reload(), { once: true });
+    if (!("serviceWorker" in navigator)) return;
+    navigator.serviceWorker.addEventListener("controllerchange", () => window.location.reload(), { once: true });
     swWaiting.postMessage({ type: "SKIP_WAITING" });
   };
 

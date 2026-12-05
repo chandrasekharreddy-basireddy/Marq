@@ -7,6 +7,69 @@ import { isOversight } from "@/lib/auth/permissions";
 
 export const dynamic = "force-dynamic";
 
+/**
+ * The shape the portal reads. Admin, dean and exam_cell used to get the raw
+ * PostgREST rows back — snake_case, no counts — so the oversight screens
+ * printed "undefined students" and the publish button had nothing to read.
+ * Every role now goes through this one mapper.
+ */
+type OfferingRow = {
+  id: string;
+  semester: string;
+  sectionLabel: string;
+  sectionKind: string;
+  courseCode: string;
+  title: string;
+  schoolCode: string;
+  enrolledCount: number;
+  publishedCount: number;
+  draftCount: number;
+  assessments: Array<{ id: string; status: string }>;
+};
+
+type RawOffering = {
+  id: string;
+  semester: string;
+  section_label: string;
+  section_kind: string;
+  courses: { code: string; title: string; school_code: string } | null;
+  assessments: Array<{ id: string; status: string }> | null;
+};
+
+function toOfferingRow(row: RawOffering, counts: Map<string, number>): OfferingRow {
+  const assessments = row.assessments ?? [];
+  return {
+    id: row.id,
+    semester: row.semester,
+    sectionLabel: row.section_label,
+    sectionKind: row.section_kind,
+    courseCode: row.courses?.code ?? "—",
+    title: row.courses?.title ?? "—",
+    schoolCode: row.courses?.school_code ?? "",
+    enrolledCount: counts.get(row.id) ?? 0,
+    publishedCount: assessments.filter((a) => a.status === "published").length,
+    draftCount: assessments.filter((a) => a.status === "draft").length,
+    assessments,
+  };
+}
+
+async function enrolmentCounts(
+  supabase: ReturnType<typeof getSupabaseAdmin>,
+  offeringIds: string[]
+): Promise<Map<string, number>> {
+  const counts = new Map<string, number>();
+  if (offeringIds.length === 0) return counts;
+  const { data: enrolments } = await supabase
+    .from("enrollments")
+    .select("offering_id")
+    .in("offering_id", offeringIds);
+  for (const row of enrolments ?? []) {
+    const id = (row as { offering_id: string }).offering_id;
+    counts.set(id, (counts.get(id) ?? 0) + 1);
+  }
+  return counts;
+}
+
 export async function GET() {
   if (isDemoMode()) {
     return NextResponse.json({ offerings: DEMO_OFFERINGS, rechecks: DEMO_RECHECKS });
@@ -32,8 +95,10 @@ export async function GET() {
     }
     const { data, error } = await query;
     if (error) return NextResponse.json({ error: "Could not load course offerings." }, { status: 500 });
+    const rows = (data ?? []) as unknown as RawOffering[];
+    const counts = await enrolmentCounts(supabase, rows.map((o) => o.id));
     return NextResponse.json(
-      { offerings: data ?? [], scope: user.role },
+      { offerings: rows.map((o) => toOfferingRow(o, counts)), scope: user.role },
       { headers: { "Cache-Control": "no-store, private" } }
     );
   }
@@ -47,47 +112,11 @@ export async function GET() {
   const { data, error } = await supabase.from("course_offerings").select(baseSelect).in("id", ids);
   if (error) return NextResponse.json({ error: "Could not load course offerings." }, { status: 500 });
 
-  const rows = data ?? [];
-  const offeringIds = rows.map((o) => (o as { id: string }).id);
-  const counts = new Map<string, number>();
-  if (offeringIds.length > 0) {
-    const { data: enrolments } = await supabase
-      .from("enrollments")
-      .select("offering_id")
-      .in("offering_id", offeringIds);
-    for (const row of enrolments ?? []) {
-      const id = (row as { offering_id: string }).offering_id;
-      counts.set(id, (counts.get(id) ?? 0) + 1);
-    }
-  }
+  const rows = (data ?? []) as unknown as RawOffering[];
+  const counts = await enrolmentCounts(supabase, rows.map((o) => o.id));
 
   return NextResponse.json(
-    {
-      offerings: rows.map((o) => {
-        const row = o as unknown as {
-          id: string;
-          semester: string;
-          section_label: string;
-          section_kind: string;
-          courses: { code: string; title: string; school_code: string } | null;
-          assessments: Array<{ id: string; status: string }> | null;
-        };
-        const assessments = row.assessments ?? [];
-        return {
-          id: row.id,
-          semester: row.semester,
-          sectionLabel: row.section_label,
-          sectionKind: row.section_kind,
-          courseCode: row.courses?.code ?? "—",
-          title: row.courses?.title ?? "—",
-          schoolCode: row.courses?.school_code ?? "",
-          enrolledCount: counts.get(row.id) ?? 0,
-          publishedCount: assessments.filter((a) => a.status === "published").length,
-          draftCount: assessments.filter((a) => a.status === "draft").length,
-          assessments,
-        };
-      }),
-    },
+    { offerings: rows.map((o) => toOfferingRow(o, counts)) },
     { headers: { "Cache-Control": "no-store, private" } }
   );
 }

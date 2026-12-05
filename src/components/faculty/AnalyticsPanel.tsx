@@ -74,6 +74,26 @@ export function AnalyticsPanel({ offeringId, demoMode = false }: { offeringId: s
   if (error) return <div className="editorial-card p-5 text-sm text-crimson">{error}</div>;
   if (!data) return null;
 
+  // With nobody enrolled, every tile reads "—%" and every distribution is an
+  // empty bar. That looks broken rather than empty, so say what is missing and
+  // how to fix it.
+  if (data.classSize === 0) {
+    return (
+      <div className="editorial-card p-6">
+        <h3 className="font-serif text-lg font-semibold">No students enrolled yet</h3>
+        <p className="mt-1 text-sm text-ink-muted">
+          Analytics appear once this offering has a roster. Import the class list first, then upload marks —
+          class size, mean, median and the at-risk list all come from those two.
+        </p>
+        <p className="mt-3 text-xs text-ink-muted">
+          {data.assessments?.length
+            ? `${data.assessments.length} assessment(s) already exist, but with no students there is nothing to measure.`
+            : "No assessments exist yet either."}
+        </p>
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-4">
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">

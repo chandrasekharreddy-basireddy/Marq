@@ -29,6 +29,9 @@ export function signTranscriptPayload(payload: TranscriptPayload): string {
   return `${data}.${sig}`;
 }
 
+/** Five years: long enough for a printed transcript, short enough to expire. */
+const TOKEN_TTL_MS = 5 * 365 * 24 * 60 * 60 * 1000;
+
 export function verifyTranscriptToken(token: string): { valid: boolean; payload?: TranscriptPayload } {
   const parts = token.split(".");
   if (parts.length !== 2) return { valid: false };
@@ -44,6 +47,13 @@ export function verifyTranscriptToken(token: string): { valid: boolean; payload?
   try {
     const parsed = JSON.parse(Buffer.from(data, "base64url").toString("utf8")) as TranscriptPayload;
     if (!parsed.prn || !parsed.studentName || !parsed.issuedAt) return { valid: false };
+
+    // A verification link printed on a 2024 transcript must not still resolve in
+    // 2030: an expired token is not evidence of anything.
+    const issued = new Date(parsed.issuedAt).getTime();
+    if (!Number.isFinite(issued) || Date.now() - issued > TOKEN_TTL_MS) {
+      return { valid: false };
+    }
     return { valid: true, payload: parsed };
   } catch {
     return { valid: false };

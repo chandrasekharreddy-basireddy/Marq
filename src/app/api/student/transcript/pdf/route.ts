@@ -45,7 +45,8 @@ export async function GET(req: NextRequest) {
     issuedAt,
   });
 
-  const appUrl = process.env.APP_URL || "http://localhost:3000";
+  // A transcript that verifies against localhost is useless outside the dev box.
+  const appUrl = process.env.APP_URL || `https://${process.env.VERCEL_URL ?? "marq.saiuniversity.edu.in"}`;
   const verifyUrl = `${appUrl.replace(/\/$/, "")}/verify?token=${encodeURIComponent(token)}`;
 
   const blocks: PdfSemesterBlock[] = selected.map((semester) => ({

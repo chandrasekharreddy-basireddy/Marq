@@ -75,8 +75,8 @@ export async function sendTransactionalEmail(email: TransactionalEmail): Promise
       .from("email_outbox")
       .select("id", { count: "exact", head: true })
       .eq("status", "sent")
-      .neq("template_type", "signup_verify")
-      .neq("template_type", "password_reset")
+      .neq("template_type", "signup_otp")
+      .neq("template_type", "password_reset_otp")
       .gte("created_at", startOfDay.toISOString());
     if ((sentToday ?? 0) >= BULK_DAILY_CAP) {
       return { ok: false, error: "Daily bulk-email allowance reached; the in-app notification still went out." };

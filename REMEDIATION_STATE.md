@@ -1,6 +1,6 @@
 # Marq remediation state
 
-Last updated: 2026-12-06, commit `bbf77f4`.
+Last updated: 2026-12-06, commit `e8594bc`.
 
 Each scheduled run: pick the next unchecked item, fix it, run
 `./node_modules/.bin/tsc --noEmit`, `NODE_OPTIONS=--jitless ./node_modules/.bin/tsx --test tests/*.test.ts`,
@@ -40,8 +40,8 @@ for the evidence on each. Known ones:
 - [x] **H-12** `offeringData.ts` omits `assessment_groups` — `bbf77f4`. `loadAssessments` now embeds the group (`group_id`, `assessment_groups(name, weight_pct, best_of_n)`, with `weight_pct` coerced from NUMERIC) and `buildResultCourses` copies `groupId`/`groupName`/`groupWeightPct`/`groupBestOf` onto every `ResultMark`, so a planned course is scored by its group weights instead of falling through to flat scoring out of the raw maxima.
 - [x] **H-13** `/verify` renders CGPA as a percentage — `bbf77f4`. The page read `meanAssessmentPct ?? cgpa` and appended `%`, so a PDF transcript (which carries a 10-point CGPA and no assessment mean) verified as e.g. "8.42%". It now shows the assessment mean with its item count when the token has one, otherwise `CGPA 8.42 / 10`, and "Not recorded" when the token carries neither.
 - [x] **H-15** parser header substring hijacking — `bbf77f4`. Alias matching is whole-word (`aliasHit` / `headerAliasMatch` in `sheetParser.ts`, reused by `attendanceParser.ts`), so a column called "Second Quiz (10)" no longer matches the `sec` alias and becomes an assessment. A header that states its own maximum is always an assessment column, so "Group Project (20)" and "Application of Concepts (15)" keep their marks instead of being swallowed by the `group` / `application` aliases. Covered by a new test in `tests/auth-and-parser.test.ts`; "Lab Sec", "ETA Group" and the five sample marksheets parse exactly as before.
-- [ ] H-16 14 of 23 GET routes omit `Cache-Control: no-store, private`
-- [ ] H-17 push subscriptions survive logout
+- [x] **H-16** 14 of 23 GET routes omitted `Cache-Control: no-store, private` — `e8594bc`. Every one of the 23 GET handlers now sends it. The eleven JSON routes that set no header on success (admin `courses`, `offerings`, `offerings/[id]/faculty`, `structure`; `cron/drain-email`; faculty `analytics`, `plan`; `notifications`; student `attendance`, `summary`; `transcript/verify`) now do; the three file routes (`export`, `template`, `student/transcript/pdf`) that carried a bare `no-store` now send `no-store, private` like the rest. Error responses keep their own shape — the header guards the payload, and a guard rejection carries no data.
+- [x] **H-17** push subscriptions survive logout — `e8594bc`. `DELETE /api/push/subscribe` takes `{ endpoint }`, CSRF-checked, and deletes the row scoped to the caller's `user_id`, so one account cannot unregister another's device. `MarqApp.handleLogout` calls it before `sub.unsubscribe()` (skipped in demo mode), because dropping the browser subscription alone left the row pushing to a signed-out device and made the next account on that device fail the subscribe with a 409. `POST /api/auth/logout-all` also deletes every subscription for the user — no session survives that call, so no subscription should either.
 
 ## Known, not yet scheduled
 

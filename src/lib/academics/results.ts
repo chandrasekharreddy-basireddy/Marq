@@ -13,6 +13,13 @@ export type CourseType = "core" | "lab" | "elective_eta" | "open_elective";
 
 export interface ResultMark {
   assessmentId: string;
+  /** Group this assessment belongs to, when the course has a weighted plan. */
+  groupId?: string | null;
+  groupName?: string | null;
+  /** The group's share of the course, entered once for the whole group. */
+  groupWeightPct?: number | null;
+  /** How many of the group's assessments count (best-of-N). */
+  groupBestOf?: number | null;
   assessmentTitle: string;
   maxMarks: number;
   weightagePct: number;
@@ -92,8 +99,86 @@ function weightOf(mark: ResultMark, allZeroWeights: boolean): number {
   return mark.weightagePct > 0 ? mark.weightagePct : 0;
 }
 
+/**
+ * Group-weighted result: each group's best N marks are averaged, and that single
+ * number carries the group's percentage of the course. Groups total 100, so the
+ * course percentage is out of 100 by construction.
+ */
+function computeGroupedResult(course: ResultCourse): { pct: number | null; isComplete: boolean; hasWithheld: boolean } {
+  const groups = new Map<string, ResultMark[]>();
+  for (const mark of course.marks) {
+    if (!mark.groupId) continue;
+    const list = groups.get(mark.groupId) ?? [];
+    list.push(mark);
+    groups.set(mark.groupId, list);
+  }
+  if (groups.size === 0) return { pct: null, isComplete: false, hasWithheld: false };
+
+  let weighted = 0;
+  let totalWeight = 0;
+  let complete = true;
+  let hasWithheld = false;
+
+  for (const [, marks] of groups) {
+    const weight = marks[0].groupWeightPct ?? 0;
+    if (weight <= 0) continue;
+    totalWeight += weight;
+
+    const graded = marks
+      .filter((m) => m.attendanceStatus === "present" || m.attendanceStatus === "absent")
+      .map((m) => ({
+        pct: m.attendanceStatus === "absent" ? 0 : (Math.max(0, Math.min(m.score ?? 0, m.maxMarks)) / (m.maxMarks || 100)) * 100,
+        mark: m,
+      }));
+    if (marks.some((m) => m.attendanceStatus === "withheld")) hasWithheld = true;
+
+    const best = marks[0].groupBestOf && marks[0].groupBestOf > 0 ? marks[0].groupBestOf : marks.length;
+    if (graded.length < Math.min(best, marks.length)) complete = false;
+
+    // Best N of the group; an absent counts as 0 but still occupies a slot.
+    const top = graded
+      .sort((a, b) => b.pct - a.pct)
+      .slice(0, best);
+    if (top.length === 0) {
+      complete = false;
+      continue;
+    }
+    const groupPct = top.reduce((sum, g) => sum + g.pct, 0) / best;
+    weighted += (groupPct * weight) / 100;
+  }
+
+  const pct = totalWeight > 0 ? round2((weighted / totalWeight) * 100) : null;
+  return { pct, isComplete: complete && !hasWithheld && totalWeight > 0, hasWithheld };
+}
+
 export function computeCourseResult(course: ResultCourse): CourseResult {
   const cutoffs = course.cutoffs ?? DEFAULT_CUTOFFS;
+
+  // A course with a weighted plan is scored by group, not by raw maxima.
+  const grouped = computeGroupedResult(course);
+  if (grouped.pct !== null) {
+    const grade = grouped.hasWithheld ? "I" : gradeFor(grouped.pct, cutoffs);
+    const points = grade ? (cutoffs as unknown as Record<string, number>)[grade] : undefined;
+    return {
+      offeringId: course.offeringId,
+      courseCode: course.courseCode,
+      courseTitle: course.courseTitle,
+      credits: course.credits,
+      courseType: course.courseType,
+      semester: course.semester,
+      sectionLabel: course.sectionLabel,
+      pct: grouped.pct,
+      completedPct: grouped.pct,
+      grade,
+      gradePoints: grouped.isComplete && typeof points === "number" ? points : null,
+      totalWeight: 100,
+      completedWeight: grouped.isComplete ? 100 : 0,
+      remainingWeight: grouped.isComplete ? 0 : 100,
+      isComplete: grouped.isComplete,
+      targets: TARGET_GRADES.map((letter) => ({ letter, neededPct: null })),
+    } as unknown as CourseResult;
+  }
+
   const allZeroWeights = course.marks.every((m) => !m.weightagePct || m.weightagePct <= 0);
 
   let totalWeight = 0;

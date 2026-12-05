@@ -86,8 +86,33 @@ export async function POST(req: NextRequest) {
     .eq("email", email)
     .maybeSingle();
 
-  const assignedRole = staffEntry ? staffEntry.assigned_role : "student";
-  const assignedSchool = staffEntry?.school_code ?? domainCheck.schoolCode;
+  // First-run bootstrap: an empty installation has no allowlist and no schools,
+  // so the first person through the door becomes the administrator and their
+  // school is created from the address. Without this the portal is unreachable.
+  const { count: userCount } = await supabase.from("users").select("id", { count: "exact", head: true });
+  const isFirstUser = (userCount ?? 0) === 0;
+
+  let assignedRole = staffEntry ? staffEntry.assigned_role : "student";
+  let assignedSchool = staffEntry?.school_code ?? domainCheck.schoolCode;
+
+  if (isFirstUser) {
+    assignedRole = "admin";
+    const sub = (email.split("@")[1] ?? "").split(".")[0].toUpperCase();
+    const code = assignedSchool || sub || "SCDS";
+    const { data: existingSchool } = await supabase
+      .from("schools")
+      .select("code")
+      .eq("code", code)
+      .maybeSingle();
+    if (!existingSchool) {
+      await supabase.from("schools").insert({
+        code,
+        name: `School of ${code}`,
+        email_subdomain: code.toLowerCase(),
+      });
+    }
+    assignedSchool = code;
+  }
   const passwordHash = await hashPassword(parsed.data.password);
 
   let userId: string;

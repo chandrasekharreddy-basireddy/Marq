@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { AlertOctagon, Lock, Mail, ShieldAlert, Unlock, Upload, UserCheck } from "lucide-react";
 import { DEMO_AUDIT_LOGS, DEMO_STAFF_ALLOWLIST } from "@/lib/demo/mockData";
 import { AcademicsManager } from "@/components/admin/AcademicsManager";
+import { StructureManager } from "@/components/StructureManager";
 
 interface AdminPortalProps {
   demoMode: boolean;
@@ -171,6 +172,7 @@ export function AdminPortal({ demoMode }: AdminPortalProps) {
       </div>
 
       {/* Week 1-2: courses, offerings, roster import, co-teachers */}
+      <StructureManager demoMode={demoMode} />
       <AcademicsManager demoMode={demoMode} />
 
       {/* V2 Feature: Semester Freeze & Archive + 3-Stage ID Promotion Importer */}

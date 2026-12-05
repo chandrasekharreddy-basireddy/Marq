@@ -1,0 +1,162 @@
+import { NextRequest, NextResponse } from "next/server";
+import { z } from "zod";
+import { getSessionUser, verifyCsrfOrigin } from "@/lib/auth/session";
+import { getSupabaseAdmin } from "@/lib/db/supabase";
+
+export const dynamic = "force-dynamic";
+
+const createSchema = z.discriminatedUnion("kind", [
+  z.object({
+    kind: z.literal("school"),
+    code: z.string().trim().min(2).max(12),
+    name: z.string().trim().min(3).max(120),
+    emailSubdomain: z.string().trim().min(2).max(20),
+  }),
+  z.object({
+    kind: z.literal("department"),
+    schoolCode: z.string().trim().min(2).max(12),
+    code: z.string().trim().min(2).max(12),
+    name: z.string().trim().min(3).max(120),
+  }),
+  z.object({
+    kind: z.literal("section"),
+    departmentId: z.string().uuid(),
+    label: z.string().trim().min(1).max(20),
+    strength: z.number().int().min(0).max(500).nullable().optional(),
+  }),
+]);
+
+/**
+ * Institution setup: schools, departments and sections.
+ *
+ * Admin-only, and the only place these tables are written. Everything the portal
+ * needs to describe a university is creatable here, so a fresh installation can
+ * be built up without touching SQL.
+ */
+export async function POST(req: NextRequest) {
+  if (!verifyCsrfOrigin(req)) return NextResponse.json({ error: "Invalid request origin." }, { status: 403 });
+
+  const user = await getSessionUser();
+  if (!user) return NextResponse.json({ error: "Authentication required." }, { status: 401 });
+  if (user.role !== "admin") {
+    return NextResponse.json({ error: "Only an administrator can change the institution structure." }, { status: 403 });
+  }
+
+  let body: unknown;
+  try {
+    body = await req.json();
+  } catch {
+    return NextResponse.json({ error: "Invalid JSON payload." }, { status: 400 });
+  }
+
+  const parsed = createSchema.safeParse(body);
+  if (!parsed.success) {
+    return NextResponse.json({ error: "Some details are missing or invalid." }, { status: 400 });
+  }
+
+  const supabase = getSupabaseAdmin();
+  const input = parsed.data;
+
+  if (input.kind === "school") {
+    const { error } = await supabase.from("schools").insert({
+      code: input.code.toUpperCase(),
+      name: input.name,
+      email_subdomain: input.emailSubdomain.toLowerCase(),
+    });
+    if (error) {
+      return NextResponse.json(
+        { error: error.code === "23505" ? "A school with that code already exists." : "Could not create the school." },
+        { status: error.code === "23505" ? 409 : 500 }
+      );
+    }
+    return NextResponse.json({ ok: true, kind: "school", code: input.code.toUpperCase() });
+  }
+
+  if (input.kind === "department") {
+    const { data, error } = await supabase
+      .from("departments")
+      .insert({
+        school_code: input.schoolCode.toUpperCase(),
+        code: input.code.toUpperCase(),
+        name: input.name,
+      })
+      .select("id")
+      .single();
+    if (error) {
+      return NextResponse.json(
+        { error: error.code === "23505" ? "That department code is taken in this school." : "Could not create the department." },
+        { status: error.code === "23505" ? 409 : 500 }
+      );
+    }
+    return NextResponse.json({ ok: true, kind: "department", id: data?.id });
+  }
+
+  const { data, error } = await supabase
+    .from("sections")
+    .insert({
+      department_id: input.departmentId,
+      label: input.label,
+      name: `${input.label}`,
+      strength: input.strength ?? null,
+    })
+    .select("id")
+    .single();
+  if (error) {
+    return NextResponse.json(
+      { error: error.code === "23505" ? "That section already exists in this department." : "Could not create the section." },
+      { status: error.code === "23505" ? 409 : 500 }
+    );
+  }
+  return NextResponse.json({ ok: true, kind: "section", id: data?.id });
+}
+
+/** Everything the setup console renders, in one call. */
+export async function GET() {
+  const user = await getSessionUser();
+  if (!user) return NextResponse.json({ error: "Authentication required." }, { status: 401 });
+  if (!["admin", "dean", "exam_cell"].includes(user.role)) {
+    return NextResponse.json({ error: "Oversight access required." }, { status: 403 });
+  }
+
+  const supabase = getSupabaseAdmin();
+  const [{ data: schools }, { data: departments }, { data: sections }, { data: semesters }] = await Promise.all([
+    supabase.from("schools").select("code, name, email_subdomain").order("code"),
+    supabase.from("departments").select("id, school_code, code, name").order("code"),
+    supabase.from("sections").select("id, department_id, label, strength").order("label"),
+    supabase.from("semesters").select("name, is_locked").order("name"),
+  ]);
+
+  return NextResponse.json({
+    schools: schools ?? [],
+    departments: departments ?? [],
+    sections: sections ?? [],
+    semesters: semesters ?? [],
+  });
+}
+
+/** Remove a structure row. Children go with it (ON DELETE CASCADE). */
+export async function DELETE(req: NextRequest) {
+  if (!verifyCsrfOrigin(req)) return NextResponse.json({ error: "Invalid request origin." }, { status: 403 });
+
+  const user = await getSessionUser();
+  if (!user) return NextResponse.json({ error: "Authentication required." }, { status: 401 });
+  if (user.role !== "admin") {
+    return NextResponse.json({ error: "Only an administrator can remove structure." }, { status: 403 });
+  }
+
+  const kind = req.nextUrl.searchParams.get("kind");
+  const id = req.nextUrl.searchParams.get("id") ?? "";
+  const supabase = getSupabaseAdmin();
+
+  if (kind === "school") {
+    await supabase.from("schools").delete().eq("code", id.toUpperCase());
+  } else if (kind === "department") {
+    await supabase.from("departments").delete().eq("id", id);
+  } else if (kind === "section") {
+    await supabase.from("sections").delete().eq("id", id);
+  } else {
+    return NextResponse.json({ error: "Unknown structure kind." }, { status: 400 });
+  }
+
+  return NextResponse.json({ ok: true });
+}

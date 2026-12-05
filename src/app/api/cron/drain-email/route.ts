@@ -39,12 +39,15 @@ export async function GET(req: NextRequest) {
     await supabase.from("email_queue").update({ status: "sending" }).eq("id", row.id);
     const result = await sendTransactionalEmail({
       toEmail: row.to_email,
-      toName: row.to_name ?? undefined,
+      // The field is `recipientName`; sending `toName` through the old `as never`
+      // cast type-checked as nothing and reached Brevo undefined, so every drained
+      // email was addressed to the address itself.
+      recipientName: row.to_name ?? undefined,
       templateType: row.template_type,
       subject: row.subject,
       html: row.html,
       text: row.text,
-    } as never);
+    });
 
     if (result.ok) {
       sent++;
@@ -66,8 +69,15 @@ export async function GET(req: NextRequest) {
     }
   }
 
+  // What is still queued after this batch, not `batch - sent - failed` (which is
+  // always zero: every row in the batch is counted one way or the other).
+  const { count: stillPending } = await supabase
+    .from("email_queue")
+    .select("id", { count: "exact", head: true })
+    .eq("status", "pending");
+
   return NextResponse.json(
-    { ok: true, sent, failed, remaining: (batch ?? []).length - sent - failed },
+    { ok: true, sent, failed, remaining: stillPending ?? 0 },
     { headers: { "Cache-Control": "no-store, private" } }
   );
 }

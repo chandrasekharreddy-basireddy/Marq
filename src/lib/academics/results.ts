@@ -136,6 +136,11 @@ function computeGroupedResult(course: ResultCourse): {
 } {
   const groups = new Map<string, ResultMark[]>();
   for (const mark of course.marks) {
+    // EXEMPT work is not graded and must not count against the student. The flat
+    // path drops it before scoring; this path used to keep it, so a group holding
+    // one exempt assessment could never satisfy "every mark in the group graded",
+    // and the course never earned grade points — no SGPA, permanently.
+    if (mark.attendanceStatus === "exempt") continue;
     if (!mark.groupId) continue;
     const list = groups.get(mark.groupId) ?? [];
     list.push(mark);
@@ -245,7 +250,9 @@ export function computeCourseResult(course: ResultCourse): CourseResult {
       remainingWeight: grouped.remainingWeight,
       isComplete: grouped.isComplete,
       gradedAssessments: grouped.gradedAssessments,
-      totalAssessments: course.marks.length,
+      // Exempt work is excluded from both counts, so "3 of 3 graded" cannot
+      // read as "2 of 3" forever.
+      totalAssessments: course.marks.filter((m) => m.attendanceStatus !== "exempt").length,
       targets: TARGET_GRADES.map((letter) => ({ letter, neededPct: null })),
       marks: course.marks,
     };

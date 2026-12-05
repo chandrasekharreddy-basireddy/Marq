@@ -127,14 +127,22 @@ export function summariseAttendance(
   let held = 0;
   let attended = 0;
   let below = 0;
-  let threshold = DEFAULT_ATTENDANCE_THRESHOLD;
+  // Each course carries its own threshold; the summary only names one when every
+  // course agrees. The old loop wrote each row's threshold back into a shared
+  // variable, so a course with no threshold of its own was compared against the
+  // previous row's — and the summary reported whichever row came last.
+  const thresholds = new Set<number>();
 
   for (const row of rows) {
-    if (row.thresholdPct) threshold = Number(row.thresholdPct);
+    const rowThreshold =
+      typeof row.thresholdPct === "number" && Number.isFinite(row.thresholdPct) && row.thresholdPct > 0
+        ? Number(row.thresholdPct)
+        : DEFAULT_ATTENDANCE_THRESHOLD;
+    thresholds.add(rowThreshold);
     held += row.classesHeld ?? 0;
     attended += row.classesAttended ?? 0;
     const pct = row.pct ?? (row.classesHeld ? ((row.classesAttended ?? 0) / row.classesHeld) * 100 : null);
-    if (pct !== null && pct < (row.thresholdPct ?? threshold)) below++;
+    if (pct !== null && pct < rowThreshold) below++;
   }
 
   return {
@@ -142,6 +150,6 @@ export function summariseAttendance(
     totalAttended: attended,
     overallPct: held > 0 ? Math.round((attended / held) * 10000) / 100 : null,
     coursesBelowThreshold: below,
-    threshold,
+    threshold: thresholds.size === 1 ? Array.from(thresholds)[0] : DEFAULT_ATTENDANCE_THRESHOLD,
   };
 }

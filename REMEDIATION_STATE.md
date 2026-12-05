@@ -1,6 +1,6 @@
 # Marq remediation state
 
-Last updated: 2026-12-06, commit `d08fe58`.
+Last updated: 2026-12-06, commit `c5a9259`.
 
 Each scheduled run: pick the next unchecked item, fix it, run
 `./node_modules/.bin/tsc --noEmit`, `NODE_OPTIONS=--jitless ./node_modules/.bin/tsx --test tests/*.test.ts`,
@@ -22,9 +22,9 @@ Tick the box and update the commit hash when done.
 - [x] C-05 snapshot SGPA null — `d08fe58`, migration 022
 - [x] C-06 exam cell demotion — `d08fe58`
 - [x] C-07 bootstrap TOCTOU — `d08fe58`
-- [ ] **C-03** upload/`commit_marksheet` regression — `pendingMarks` is built then discarded (4 references remain in `upload/route.ts`). Remove the dead builder, keep only the RPC, and confirm placeholder creation happens inside the function.
-- [ ] **C-08** `PwaManager` crashes when `navigator.serviceWorker` is undefined — guard the access.
-- [ ] **C-09** admin publish button — partially done in `8dd48b7`; still need `faculty/courses/route.ts` to return camelCase `OfferingRow` for oversight roles instead of raw snake_case.
+- [x] **C-03** upload/`commit_marksheet` regression — `c5a9259`. `pendingMarks` builder and the route-level placeholder student/enrolment inserts are gone; `commit_marksheet` is the only writer and its counts drive the summary. Migration **023** adds `theory_section`/`lab_section` to the placeholder insert (only the removed path set them) — **apply 023 to Supabase**.
+- [x] **C-08** `PwaManager` crashes when `navigator.serviceWorker` is undefined — `c5a9259`. Read once into `sw`, `?.` on both listeners.
+- [x] **C-09** admin publish button — `c5a9259`. Oversight roles now get the same camelCase `OfferingRow` (with enrolled/published/draft counts) as faculty, through one mapper.
 - [ ] **C-10** `GET /plan` IDOR and `POST /plan` deletes before validating — validate first, then delete, and check offering access on GET.
 
 ## Highs (H-01 … H-24)

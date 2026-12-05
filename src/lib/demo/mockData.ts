@@ -17,6 +17,12 @@ export interface DemoAssessmentMark {
   studentName?: string | null;
   status: "draft" | "published";
   workflowState?: "draft" | "submitted" | "approved" | "published" | "rejected";
+  /** Group membership and the weight it carries, shown in the student ledger. */
+  groupName?: string | null;
+  groupWeightPct?: number | null;
+  groupBestOf?: number | null;
+  pct?: number | null;
+  counted?: boolean;
   submissionDeadline?: string | null;
   publishedAt: string | null;
   remarks: string | null;

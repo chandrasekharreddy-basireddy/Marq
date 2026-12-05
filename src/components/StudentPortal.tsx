@@ -531,6 +531,27 @@ export function StudentPortal({ demoMode, userId }: StudentPortalProps) {
                         </span>
                         <p className="mt-0.5 text-sm font-semibold text-ink">{m.assessmentTitle}</p>
                         <p className="text-xs text-ink-muted">{m.courseTitle}</p>
+                        <p className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px]">
+                          {m.groupName && (
+                            <span className="rounded bg-cream px-1.5 py-0.5 font-medium text-ink-muted">
+                              {m.groupName}
+                              {m.groupBestOf && m.groupBestOf < 3 ? ` · best ${m.groupBestOf}` : ""}
+                            </span>
+                          )}
+                          {m.groupWeightPct != null && (
+                            <span className="rounded bg-gold/20 px-1.5 py-0.5 font-semibold text-ink">
+                              worth {m.groupWeightPct}% of the course
+                            </span>
+                          )}
+                          {m.pct != null && (
+                            <span className="rounded bg-cream px-1.5 py-0.5 text-ink-muted">{m.pct}%</span>
+                          )}
+                          {m.counted === false && (
+                            <span className="rounded bg-crimson/10 px-1.5 py-0.5 font-semibold text-crimson">
+                              not counted — a higher mark in this group replaced it
+                            </span>
+                          )}
+                        </p>
                       </div>
                       <div className="shrink-0 text-right font-mono">
                         {m.attendanceStatus === "absent" ? (

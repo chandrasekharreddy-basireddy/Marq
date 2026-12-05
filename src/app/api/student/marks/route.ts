@@ -55,6 +55,7 @@ export async function GET() {
       id, score, attendance_status, remarks, updated_at,
       assessments!inner (
         id, title, component_type, max_marks, weightage_pct, status, published_at,
+        group_id, assessment_groups ( name, weight_pct, best_of_n ),
         course_offerings!inner (
           id, semester, section_label, section_kind,
           courses!inner ( code, title, school_code )
@@ -66,6 +67,63 @@ export async function GET() {
 
   if (error) {
     return NextResponse.json({ error: "Could not load marks." }, { status: 500 });
+  }
+
+  /**
+   * Every mark now says what it is worth and whether it counted.
+   *
+   * Inside a group the best N marks count; the rest are still shown, marked as
+   * not counted, because a student who sees 10/20 disappear without explanation
+   * raises a ticket. Percentages are computed here so the browser never has to
+   * guess at a maximum.
+   */
+  type GroupRow = { name: string; weight_pct: number; best_of_n: number | null };
+  const enriched = (markRows ?? []).map((raw) => {
+    const row = raw as unknown as {
+      id: string;
+      score: number | null;
+      attendance_status: string;
+      assessments: {
+        id: string;
+        title: string;
+        max_marks: number;
+        group_id: string | null;
+        assessment_groups: GroupRow | null;
+        course_offerings: { id: string };
+      };
+    };
+    const a = row.assessments;
+    const group = a.assessment_groups ?? null;
+    const max = Number(a.max_marks) || 0;
+    const score = row.score === null ? null : Number(row.score);
+    return {
+      ...raw,
+      markId: row.id,
+      groupName: group?.name ?? null,
+      groupWeightPct: group ? Number(group.weight_pct) : null,
+      groupBestOf: group?.best_of_n ?? null,
+      maxMarks: max,
+      pct: score !== null && max > 0 ? Math.round((score / max) * 1000) / 10 : null,
+      counted: true, // corrected below, once the whole group is known
+    };
+  });
+
+  // Within each group, mark the best N as counted.
+  const groups = new Map<string, typeof enriched>();
+  for (const m of enriched) {
+    const key = (m as unknown as { assessments: { group_id: string | null } }).assessments.group_id;
+    if (!key) continue;
+    const list = groups.get(key) ?? [];
+    list.push(m);
+    groups.set(key, list);
+  }
+  for (const [, list] of groups) {
+    const bestOf = list[0].groupBestOf ?? list.length;
+    if (bestOf >= list.length) continue;
+    const ranked = [...list].sort((a, b) => (b.pct ?? -1) - (a.pct ?? -1));
+    ranked.slice(bestOf).forEach((m) => {
+      (m as unknown as { counted: boolean }).counted = false;
+    });
   }
 
   const { data: rechecks } = await supabase
@@ -108,7 +166,7 @@ export async function GET() {
   });
 
   return NextResponse.json(
-    { student, marks: markRows ?? [], rechecks: mappedRechecks },
+    { student, marks: enriched, rechecks: mappedRechecks },
     { headers: { "Cache-Control": "no-store, private" } }
   );
 }

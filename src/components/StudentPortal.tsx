@@ -392,7 +392,11 @@ export function StudentPortal({ demoMode, userId }: StudentPortalProps) {
       </div>
 
       {offlineBanner && (
-        <div className="no-print flex items-center gap-2 rounded-xl border border-gold/40 bg-gold/10 px-4 py-3 text-xs text-ink">
+        <div
+          aria-live="polite"
+          role="status"
+          className="no-print flex items-center gap-2 rounded-xl border border-gold/40 bg-gold/10 px-4 py-3 text-xs text-ink"
+        >
           <WifiOff className="h-4 w-4 shrink-0 text-gold" />
           <span>{offlineBanner}</span>
         </div>
@@ -689,7 +693,11 @@ export function StudentPortal({ demoMode, userId }: StudentPortalProps) {
       {activeTab === "rechecks" && (
         <div className="editorial-card p-4 sm:p-5">
           <h2 className="font-serif text-2xl font-semibold">Your Recheck Tickets</h2>
-          {recheckStatus && <p className="mt-2 text-xs font-semibold text-sage">{recheckStatus}</p>}
+          {recheckStatus && (
+            <p role="status" aria-live="polite" className="mt-2 text-xs font-semibold text-sage">
+              {recheckStatus}
+            </p>
+          )}
           <div className="mt-3 space-y-2.5">
             {rechecks.map((rc) => (
               <div key={rc.id} className="rounded-xl border border-line bg-paper p-3.5 text-sm">

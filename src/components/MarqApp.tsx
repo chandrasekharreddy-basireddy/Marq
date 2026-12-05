@@ -279,7 +279,15 @@ export function MarqApp() {
           </div>
         </header>
 
-        <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-6 sm:px-6">
+        {/* Keyboard users should not tab through the whole header to reach marks. */}
+        <a
+          href="#main-content"
+          className="sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-2 focus:z-50 focus:rounded focus:bg-ink focus:px-3 focus:py-1.5 focus:text-sm focus:text-white"
+        >
+          Skip to main content
+        </a>
+
+        <main id="main-content" tabIndex={-1} className="mx-auto w-full max-w-6xl flex-1 px-4 py-6 sm:px-6">
           {activeUser.role === "student" && (
             <StudentPortal demoMode={demoMode} userId={activeUser.id} />
           )}

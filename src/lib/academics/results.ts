@@ -283,6 +283,12 @@ export function computeCourseResult(course: ResultCourse): CourseResult {
   }
 
   const remainingWeight = Math.max(0, totalWeight - completedWeight);
+  // How much of the course the marks so far actually cover. The plan weight is
+  // the denominator, not the answer: an in-progress course has been assessed
+  // for the share its graded work carries (25 of 100), never for the whole plan
+  // — the same defect H-11 fixed on the grouped path, where the dashboard
+  // progress bar read 100% after the first quiz.
+  const assessedWeightPct = totalWeight > 0 ? round2((completedWeight / totalWeight) * 100) : 0;
   const pct = totalWeight > 0 ? round2((earned / totalWeight) * 100) : null;
   const completedPct = completedWeight > 0 ? round2((earned / completedWeight) * 100) : null;
   const hasWithheld = course.marks.some((m) => m.attendanceStatus === "withheld");
@@ -309,7 +315,7 @@ export function computeCourseResult(course: ResultCourse): CourseResult {
     credits: course.credits,
     // Flat courses carry weight on the marks themselves; the share assessed is
     // the weight of the work that has been graded so far.
-    assessedWeightPct: round2(totalWeight),
+    assessedWeightPct,
     courseType: course.courseType,
     semester: course.semester,
     sectionLabel: course.sectionLabel,

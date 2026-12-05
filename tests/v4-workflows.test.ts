@@ -65,6 +65,9 @@ test("In-progress course reports remaining weight and what each grade still need
   assert.equal(result.remainingWeight, 75);
   assert.equal(result.pct, 20); // 20 of 100 so far, rest treated as zero
   assert.equal(result.completedPct, 80); // 80% on what has been graded
+  // The dashboard bar reads the graded share of the plan, not the whole plan:
+  // 25 of 100 has been assessed, not all of it.
+  assert.equal(result.assessedWeightPct, 25);
 
   const targetO = result.targets.find((t) => t.letter === "O");
   // Needs 90 overall: (90 - 20) / 75 = 93.33% on the remaining 75.
@@ -85,6 +88,29 @@ test("When no weightage is set, max marks act as the weight", () => {
   assert.equal(result.pct, 60);
   assert.equal(result.grade, "B+");
   assert.equal(result.isComplete, true);
+  // Weights fell back to raw maxima (10 + 30 = 40); both are graded, so the
+  // whole course counts as assessed.
+  assert.equal(result.assessedWeightPct, 100);
+});
+
+test("A withheld mark keeps its weight, blocks completion and earns nothing", () => {
+  const result = computeCourseResult(
+    course({
+      marks: [
+        { assessmentId: "a1", assessmentTitle: "Quiz 1", maxMarks: 10, weightagePct: 40, score: 9, attendanceStatus: "present" },
+        { assessmentId: "a2", assessmentTitle: "Mid-Sem", maxMarks: 40, weightagePct: 60, score: 32, attendanceStatus: "withheld" },
+      ],
+    })
+  );
+
+  assert.equal(result.isComplete, false);
+  assert.equal(result.grade, "I");
+  assert.equal(result.gradePoints, null);
+  // 36 of 100 so far — the withheld 60 still holds its weight open.
+  assert.equal(result.pct, 36);
+  assert.equal(result.completedWeight, 40);
+  assert.equal(result.remainingWeight, 60);
+  assert.equal(result.assessedWeightPct, 40);
 });
 
 test("Semester SGPA is credit-weighted over complete courses and CGPA spans semesters", () => {

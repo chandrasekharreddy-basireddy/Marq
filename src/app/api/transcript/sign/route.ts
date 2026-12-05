@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { getSessionUser, verifyCsrfOrigin } from "@/lib/auth/session";
 import { signTranscriptPayload } from "@/lib/auth/transcriptToken";
 import { getSupabaseAdmin, isDemoMode } from "@/lib/db/supabase";
+import { buildStudentResults } from "@/lib/academics/results";
+import { loadStudentCourses } from "@/lib/academics/studentData";
 import { DEMO_MARKS, DEMO_USERS } from "@/lib/demo/mockData";
 
 export async function POST(req: NextRequest) {
@@ -82,13 +84,24 @@ export async function POST(req: NextRequest) {
         ) / 10
       : 0;
 
+  // The term the token names has to be the student's own, newest first — the
+  // same ordering the results screen and the PDF use.
+  const results = buildStudentResults(await loadStudentCourses(supabase, student.id));
+  const latestSemester = results.semesters[0]?.semester;
+  if (!latestSemester) {
+    return NextResponse.json({ error: "No published results yet." }, { status: 409 });
+  }
+
   const token = signTranscriptPayload({
     prn: student.prn || user.email,
     studentName: student.full_name,
     schoolCode: student.school_code || user.schoolCode || "SaiU",
-    semester: "Fall 2026",
+    // The term and the CGPA come from the student's own published results. A
+    // hardcoded "Fall 2026" stamped every transcript with a term the student
+    // may never have taken, and a null cgpa left /verify with nothing to show.
+    semester: latestSemester,
     publishedCount: scored.length,
-    cgpa: null,
+    cgpa: results.cgpa === null ? null : Math.round(results.cgpa * 100) / 100,
     meanAssessmentPct: avg,
     issuedAt: new Date().toISOString(),
   });

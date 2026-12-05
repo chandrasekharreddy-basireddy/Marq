@@ -95,6 +95,7 @@ export async function loadStudentCourses(
     const course = offering.courses;
     const existing = byOffering.get(offering.id);
     const published = row.assessments.status === "published";
+    const status: ResultMark["attendanceStatus"] = published ? row.attendance_status : "pending";
     const mark: ResultMark = {
       assessmentId: row.assessments.id,
       assessmentTitle: row.assessments.title,
@@ -102,8 +103,11 @@ export async function loadStudentCourses(
       weightagePct: Number(row.assessments.weightage_pct),
       // Never let a draft score reach the client, but keep the weight so the
       // course cannot be called complete while marks are still outstanding.
-      score: published && row.score !== null ? Number(row.score) : null,
-      attendanceStatus: published ? row.attendance_status : "pending",
+      // A withheld score is masked for the same reason: this loader feeds
+      // /api/student/summary and the transcript PDF as well as /marks, so
+      // carrying the number here handed back what H-05 hid on /marks.
+      score: published && status !== "withheld" && row.score !== null ? Number(row.score) : null,
+      attendanceStatus: status,
       groupId: row.assessments.group_id ?? null,
       groupName: (row.assessments as { assessment_groups?: { name?: string } | null }).assessment_groups?.name ?? null,
       groupWeightPct:

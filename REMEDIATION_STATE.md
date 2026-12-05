@@ -1,6 +1,12 @@
 # Marq remediation state
 
-Last updated: 2026-12-06, commit `e8594bc`.
+Last updated: 2026-12-06, commit `dafb8cb`.
+
+Note: the handoff at `/scratch/input/Marq_Copilot_Remediation_Handoff_C07cedf.md`
+was not present in the last run's environment (empty sandbox, nothing in
+`/scratch/saved`), so the unticked items below were found by auditing the code
+for the same defect families. They are recorded as H-25 … H-27 so they cannot
+collide with a handoff id.
 
 Each scheduled run: pick the next unchecked item, fix it, run
 `./node_modules/.bin/tsc --noEmit`, `NODE_OPTIONS=--jitless ./node_modules/.bin/tsx --test tests/*.test.ts`,
@@ -45,9 +51,14 @@ for the evidence on each. Known ones:
 
 ## Known, not yet scheduled
 
-- The **flat** path's `assessedWeightPct` reports the whole plan weight, not the
-  graded share (same defect H-11 fixed for the grouped path). Out of H-11's
-  scope; dashboard progress bars read this field.
+- None recorded. The flat `assessedWeightPct` item that used to sit here is
+  fixed below as H-25.
+
+## Found by audit (handoff unavailable)
+
+- [x] **H-25** the flat path's `assessedWeightPct` reported the whole plan weight — `dafb8cb`. Same defect H-11 fixed for the grouped path: a course with one of four assessments graded read "100% of the course assessed so far" on the student dashboard. It is now the graded share, `completedWeight / totalWeight`, so 25 of 100 reads 25. Computed as a ratio rather than a raw sum because when no weightage is set the weights fall back to raw maxima (10 + 30 = 40, not 100) — the old sum would have read 40% for a fully graded course. Covered by assertions in `tests/v4-workflows.test.ts`.
+- [x] **H-26** a withheld score came back through `/api/student/summary` and the transcript PDF — `dafb8cb`. H-05 masked the score in `/api/student/marks`, but the shared `loadStudentCourses` loader — which also feeds `summary`, `transcript/pdf` and `transcript/sign` — copied `marks.score` straight through for a `withheld` row, and `summary` serialises `marks` per course. The loader now nulls the score of a withheld mark and keeps `attendanceStatus: "withheld"`, so the weight stays open, the course still cannot complete, and the number is gone from every consumer at once. A new test pins the arithmetic (weighted open, `pct` excludes it, grade `I`).
+- [x] **H-27** `POST /api/transcript/sign` stamped every token with a hardcoded `semester: "Fall 2026"` and `cgpa: null` — `dafb8cb`. A student in Spring 2027 got a token naming Fall 2026, and `/verify` had no CGPA to show because the field was always null. The route now builds the student's results with `loadStudentCourses` + `buildStudentResults` and signs the newest semester and the real CGPA; a student with no published results gets `409 No published results yet` instead of a signed token describing a term that does not exist. `meanAssessmentPct` and `publishedCount` still come from the same published-and-present filter as before.
 
 ## Rules for the loop
 

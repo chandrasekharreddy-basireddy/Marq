@@ -38,7 +38,6 @@ const nextConfig = {
   // serverless bundle is missing them and PDF generation throws.
   outputFileTracingIncludes: {
     "/api/student/transcript/pdf": ["./node_modules/pdfkit/js/data/**/*"],
-    "/api/student/grade-card/pdf": ["./node_modules/pdfkit/js/data/**/*"],
   },
   poweredByHeader: false,
   async headers() {

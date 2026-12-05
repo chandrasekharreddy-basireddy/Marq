@@ -284,12 +284,6 @@ export async function POST(req: NextRequest) {
           { status: 409 }
         );
       }
-      if (user.role === "ta" && existing.status === "published") {
-          return NextResponse.json(
-            { error: `Assessment '${col.title}' is already published. Only faculty or admin can modify published marks.` },
-            { status: 403 }
-          );
-        }
         assessmentMap.set(col.title, { id: existing.id, maxMarks: existing.max_marks });
       } else {
         missing.push({

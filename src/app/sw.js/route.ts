@@ -111,7 +111,6 @@ self.addEventListener("fetch", (event) => {
           "<!doctype html><meta charset=utf-8><title>Marq offline</title><body style=\\"font-family:system-ui;padding:40px;max-width:36rem;margin:auto\\"><h1 style=\\"font-size:20px\\">You are offline</h1><p style=\\"color:#666\\">Reconnect and reload to see your published marks.</p></body>",
           { status: 503, headers: { "Content-Type": "text/html; charset=utf-8" } });
         })
-      )
     );
     return;
   }

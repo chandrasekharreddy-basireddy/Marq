@@ -171,7 +171,14 @@ export function FacultyPortal({ demoMode, isTa = false, role = "faculty" }: Facu
         { action: "rejected", label: "Reject" },
       ];
     }
-    if ((role === "dean" || role === "admin") && state === "approved") return [{ action: "rejected", label: "Reject" }];
+    if (role === "dean" && state === "approved") return [{ action: "rejected", label: "Reject" }];
+    if (role === "admin" && state === "approved") {
+      return [
+        { action: "published", label: "Publish to students" },
+        { action: "rejected", label: "Reject" },
+      ];
+    }
+    if (role === "exam_cell" && state === "approved") return [{ action: "published", label: "Publish to students" }];
     if ((role === "exam_cell" || role === "admin") && state === "approved") return [{ action: "published", label: "Publish to students" }];
     if ((role === "exam_cell" || role === "admin") && state === "published") return [{ action: "approved", label: "Unpublish" }];
     return [];

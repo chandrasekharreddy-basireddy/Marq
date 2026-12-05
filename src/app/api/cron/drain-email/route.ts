@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { getSupabaseAdmin } from "@/lib/db/supabase";
 import { sendTransactionalEmail } from "@/lib/notify/email";
@@ -13,8 +14,13 @@ export const maxDuration = 60;
  */
 export async function GET(req: NextRequest) {
   const secret = process.env.CRON_SECRET;
-  const auth = req.headers.get("authorization");
-  if (secret && auth !== `Bearer ${secret}`) {
+  if (!secret) {
+    // Fail closed: an unauthenticated endpoint that sends mail is a spam relay.
+    return NextResponse.json({ error: "Cron secret is not configured." }, { status: 503 });
+  }
+  const expected = Buffer.from(`Bearer ${secret}`);
+  const given = Buffer.from(req.headers.get("authorization") ?? "");
+  if (given.length !== expected.length || !crypto.timingSafeEqual(given, expected)) {
     return NextResponse.json({ error: "Unauthorized." }, { status: 401 });
   }
 

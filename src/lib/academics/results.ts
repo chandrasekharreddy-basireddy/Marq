@@ -103,7 +103,10 @@ export function computeCourseResult(course: ResultCourse): CourseResult {
 
   for (const mark of course.marks) {
     // EXEMPT work is not graded and must not count against the student.
-    if (mark.attendanceStatus === "exempt" || mark.attendanceStatus === "withheld") continue;
+    // A withheld result is still part of the course: it must keep its weight
+    // (so the remaining assessments are not scaled to 100%) and it must stop the
+    // course being called complete.
+    if (mark.attendanceStatus === "exempt") continue;
     const weight = weightOf(mark, allZeroWeights);
     if (weight <= 0) continue;
     totalWeight += weight;
@@ -111,6 +114,7 @@ export function computeCourseResult(course: ResultCourse): CourseResult {
     const isGraded =
       mark.attendanceStatus === "absent" ||
       (mark.attendanceStatus === "present" && typeof mark.score === "number");
+    // "withheld" is neither: it holds the weight open, so isComplete stays false.
     if (!isGraded) continue;
 
     graded++;
@@ -124,9 +128,11 @@ export function computeCourseResult(course: ResultCourse): CourseResult {
   const remainingWeight = Math.max(0, totalWeight - completedWeight);
   const pct = totalWeight > 0 ? round2((earned / totalWeight) * 100) : null;
   const completedPct = completedWeight > 0 ? round2((earned / completedWeight) * 100) : null;
-  const isComplete = totalWeight > 0 && remainingWeight <= 0.0001;
+  const hasWithheld = course.marks.some((m) => m.attendanceStatus === "withheld");
+  const isComplete = !hasWithheld && totalWeight > 0 && remainingWeight <= 0.0001;
 
-  const grade = pct === null ? null : gradeFor(pct, cutoffs);
+  // A withheld result is reported as "I" (incomplete), never as a computed grade.
+  const grade = hasWithheld ? "I" : pct === null ? null : gradeFor(pct, cutoffs);
 
   const targets: GradeTarget[] = TARGET_GRADES.map((letter) => {
     const cutoff = (cutoffs as unknown as Record<string, number>)[letter];

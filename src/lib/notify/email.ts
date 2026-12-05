@@ -51,6 +51,9 @@ function shell(title: string, bodyHtml: string, footer = ""): string {
 }
 
 /** Sends one transactional email and records it in email_outbox either way. */
+/** Brevo allows 300/day on the free tier; bulk mail stops well short of it. */
+const BULK_DAILY_CAP = 200;
+
 export async function sendTransactionalEmail(email: TransactionalEmail): Promise<SendResult> {
   const apiKey = process.env.BREVO_API_KEY;
   const senderEmail = process.env.BREVO_SENDER_EMAIL;
@@ -61,6 +64,23 @@ export async function sendTransactionalEmail(email: TransactionalEmail): Promise
     supabase = getSupabaseAdmin();
   } catch {
     return { ok: false, error: "Database not configured." };
+  }
+
+  // Bulk mail shares the provider's daily allowance with login OTPs, so it stops
+  // at a cap that always leaves room for authentication codes.
+  if (email.templateType === "marks_published" || email.templateType === "recheck_update") {
+    const startOfDay = new Date();
+    startOfDay.setUTCHours(0, 0, 0, 0);
+    const { count: sentToday } = await supabase
+      .from("email_outbox")
+      .select("id", { count: "exact", head: true })
+      .eq("status", "sent")
+      .neq("template_type", "signup_verify")
+      .neq("template_type", "password_reset")
+      .gte("created_at", startOfDay.toISOString());
+    if ((sentToday ?? 0) >= BULK_DAILY_CAP) {
+      return { ok: false, error: "Daily bulk-email allowance reached; the in-app notification still went out." };
+    }
   }
 
   const { data: outboxRow } = await supabase

@@ -218,8 +218,19 @@ async function snapshotResults(offeringId: string, semester: string, actorId: st
         list.push(row);
         byStudent.set(row.student_id, list);
       }
-      const semRows = Array.from(byStudent.entries()).map(([studentId, list]) => {
-        const courses = list.map((r) => ({
+      // Recompute each student's semester SGPA from EVERY locked course in that
+      // semester, not just this offering — otherwise publishing one subject
+      // overwrites the semester result with a single course.
+      const studentIds = Array.from(byStudent.keys());
+      const { data: allLocked } = await supabase
+        .from("course_results")
+        .select("student_id, pct, grade, grade_points, credits, is_complete, semester")
+        .in("student_id", studentIds)
+        .eq("semester", semester);
+
+      const semRows = Array.from(byStudent.entries()).map(([studentId, own]) => {
+        const list2 = (allLocked ?? []).filter((r) => r.student_id === studentId);
+        const courses = (list2.length > 0 ? list2 : own).map((r) => ({
           offeringId,
           courseCode: "",
           courseTitle: "",
@@ -227,8 +238,8 @@ async function snapshotResults(offeringId: string, semester: string, actorId: st
           courseType: "core" as const,
           semester,
           marks: [],
-          pct: r.pct,
-          completedPct: r.pct,
+          pct: r.pct === null ? null : Number(r.pct),
+          completedPct: r.pct === null ? null : Number(r.pct),
           grade: r.grade,
           gradePoints: r.grade_points,
           totalWeight: 0,

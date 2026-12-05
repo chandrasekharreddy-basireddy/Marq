@@ -49,7 +49,13 @@ export async function resolveStudent(
   };
 }
 
-/** Every published mark the student has, grouped into courses. */
+/**
+ * The student's courses, with the *whole* assessment plan attached.
+ *
+ * Only published marks are exposed — an unpublished score is masked to `null`
+ * and `pending` — but the unpublished assessments still carry their weight, so
+ * a course with one published quiz is correctly "in progress", not complete.
+ */
 export async function loadStudentCourses(
   supabase: Supabase,
   studentId: string
@@ -59,8 +65,7 @@ export async function loadStudentCourses(
     .select(
       "score, attendance_status, assessments!inner(id, title, max_marks, weightage_pct, status, course_offerings!inner(id, semester, section_label, courses!inner(code, title, credits, course_type, school_code)))"
     )
-    .eq("student_id", studentId)
-    .eq("assessments.status", "published");
+    .eq("student_id", studentId);
 
   if (error || !data) return [];
 
@@ -72,6 +77,7 @@ export async function loadStudentCourses(
       assessments: {
         id: string;
         title: string;
+        status: string;
         max_marks: number;
         weightage_pct: number;
         course_offerings: {
@@ -86,13 +92,16 @@ export async function loadStudentCourses(
     const offering = row.assessments.course_offerings;
     const course = offering.courses;
     const existing = byOffering.get(offering.id);
+    const published = row.assessments.status === "published";
     const mark: ResultMark = {
       assessmentId: row.assessments.id,
       assessmentTitle: row.assessments.title,
       maxMarks: Number(row.assessments.max_marks),
       weightagePct: Number(row.assessments.weightage_pct),
-      score: row.score === null ? null : Number(row.score),
-      attendanceStatus: row.attendance_status,
+      // Never let a draft score reach the client, but keep the weight so the
+      // course cannot be called complete while marks are still outstanding.
+      score: published && row.score !== null ? Number(row.score) : null,
+      attendanceStatus: published ? row.attendance_status : "pending",
     };
 
     if (existing) {

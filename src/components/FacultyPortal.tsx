@@ -2,6 +2,7 @@
 
 import { AnalyticsPanel } from "@/components/faculty/AnalyticsPanel";
 import { useEffect, useMemo, useState } from "react";
+import { PlanGate } from "./PlanGate";
 import { AlertTriangle, CheckCircle2, Edit3, FileSpreadsheet, GitCompare, MessageSquare, UploadCloud } from "lucide-react";
 import { DEMO_MARKS, DEMO_OFFERINGS, DEMO_RECHECKS, DemoRecheckTicket } from "@/lib/demo/mockData";
 import type { ParseMarksheetResult } from "@/lib/parser/sheetParser";
@@ -639,6 +640,16 @@ export function FacultyPortal({ demoMode, isTa = false, role = "faculty" }: Facu
           ))}
         </div>
       </div>
+
+      {/* The gate: no mark is written until the plan adds up to 100%. */}
+      {selectedOffering && (
+        <PlanGate
+          offeringId={selectedOffering}
+          columns={drafts
+            .filter((d, i, arr) => arr.findIndex((x) => x.assessmentTitle === d.assessmentTitle) === i)
+            .map((d) => ({ title: d.assessmentTitle, maxMarks: d.maxMarks }))}
+        />
+      )}
 
       {/* V2 Feature: In-Place Recheck Ticket Resolution */}
       <div className="editorial-card p-6">

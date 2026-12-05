@@ -1,6 +1,6 @@
 # Marq remediation state
 
-Last updated: 2026-12-06, commit `afbf3b1`.
+Last updated: 2026-12-06, commit `9899359`.
 
 Each scheduled run: pick the next unchecked item, fix it, run
 `./node_modules/.bin/tsc --noEmit`, `NODE_OPTIONS=--jitless ./node_modules/.bin/tsx --test tests/*.test.ts`,
@@ -34,14 +34,20 @@ for the evidence on each. Known ones:
 
 - [x] H-04 plaintext OTP in `email_outbox.subject` — `afbf3b1`. Subject is now generic ("Your Marq verification code" / "Reset your Marq password"); the code lives in the body only.
 - [x] H-05 withheld marks leak raw score and percentile — `afbf3b1`. `GET /api/student/marks` returns `score: null`/`pct: null` for withheld marks and never marks them counted; `GET /api/student/class-stats` drops withheld marks, so no percentile is derived from them.
-- [ ] H-06 untrimmed `NEW.semester` bypasses freeze
-- [ ] H-07 `guard_marks_attribution()` breaks `updated_by ON DELETE SET NULL`
-- [ ] H-11 grouped scoring defects in `results.ts`
-- [ ] H-12 `offeringData.ts` omits `assessment_groups`
+- [x] H-06 untrimmed `NEW.semester` bypasses freeze — `9899359`, migration **024**. `ensure_semester_exists()` now writes `trim(NEW.semester)` back into the offering, 024 merges whitespace-variant `semesters` rows (a lock on any variant wins) and repoints offerings, and the four lookups that compared the raw column (`admin/offerings/[id]`, its `roster`, `faculty/offerings/[id]/plan`, `faculty/publish`) trim first. **Apply 024 to Supabase.**
+- [x] H-07 `guard_marks_attribution()` breaks `updated_by ON DELETE SET NULL` — `9899359`, migration **025**. A null `updated_by` is now allowed only on an UPDATE that changed nothing but the attribution, which is exactly what the FK action does; inserts and real edits with a null are still refused. **Apply 025 to Supabase.**
+- [x] H-11 grouped scoring defects in `results.ts` — `9899359`. The grouped result is a real `CourseResult` now (`marks`, `gradedAssessments`, `totalAssessments`, honest `completedWeight`/`remainingWeight`) — without the counts a grouped course never reached `provisionalSgpa`. A group counts as complete only when every assessment in it is graded, a best-of-N group is averaged over the slots actually filled, `assessedWeightPct` is the graded share rather than the whole plan, an unweighted group blocks completion instead of vanishing from the denominator, and group weight/best-of are read from any member, not only the first. Covered by `tests/grouped-scoring.test.ts`.
+- [ ] H-12 `offeringData.ts` omits `assessment_groups` — next up: `buildResultCourses` never sets `groupId`/`groupWeightPct`/`groupBestOf`, so real data still falls through to flat scoring.
 - [ ] H-13 `/verify` renders CGPA as a percentage
 - [ ] H-15 parser header substring hijacking
 - [ ] H-16 14 of 23 GET routes omit `Cache-Control: no-store, private`
 - [ ] H-17 push subscriptions survive logout
+
+## Known, not yet scheduled
+
+- The **flat** path's `assessedWeightPct` reports the whole plan weight, not the
+  graded share (same defect H-11 fixed for the grouped path). Out of H-11's
+  scope; dashboard progress bars read this field.
 
 ## Rules for the loop
 

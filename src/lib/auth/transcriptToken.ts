@@ -6,10 +6,11 @@ export interface TranscriptPayload {
   schoolCode: string;
   semester: string;
   publishedCount: number;
-  weightedAvgPct: number;
+  /** CGPA on the 10-point scale. */
+  cgpa: number | null;
+  /** Mean of the student's assessment percentages — not a CGPA. */
+  meanAssessmentPct: number | null;
   issuedAt: string;
-  /** Optional: set on PDF transcripts and grade cards. */
-  cgpa?: number | null;
   kind?: "transcript" | "gradecard";
   creditsEarned?: number;
 }

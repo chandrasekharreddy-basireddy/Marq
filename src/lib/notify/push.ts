@@ -1,4 +1,4 @@
-/* eslint-disable @typescript-eslint/no-require-imports */
+/* web-push is loaded lazily because it is only needed when a device subscribes. */
 // web-push is CommonJS (export =); webpack rejects a default import of it.
 const webpush = require("web-push") as typeof import("web-push");
 import { getSupabaseAdmin } from "@/lib/db/supabase";

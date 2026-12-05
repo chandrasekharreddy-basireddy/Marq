@@ -21,7 +21,8 @@ export async function POST(req: NextRequest) {
       schoolCode: DEMO_USERS.student.schoolCode,
       semester: "Fall 2026",
       publishedCount: pub.length,
-      weightedAvgPct: avg,
+      cgpa: null,
+      meanAssessmentPct: avg,
       issuedAt: new Date().toISOString(),
     });
     return NextResponse.json(
@@ -87,7 +88,8 @@ export async function POST(req: NextRequest) {
     schoolCode: student.school_code || user.schoolCode || "SaiU",
     semester: "Fall 2026",
     publishedCount: scored.length,
-    weightedAvgPct: avg,
+    cgpa: null,
+    meanAssessmentPct: avg,
     issuedAt: new Date().toISOString(),
   });
 

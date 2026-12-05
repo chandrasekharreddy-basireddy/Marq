@@ -25,7 +25,7 @@ Open `http://localhost:3000`. With `NEXT_PUBLIC_DEMO_MODE=true` locally, you can
 **Repository:** https://github.com/chandrasekharreddy-basireddy/Marq (private, branch `main`)
 
 **Supabase project:** `Marq` — ref `brtgobbowtiggixgmvkz`, region `ap-south-1` (Mumbai).
-All seven migrations in `supabase/migrations/` are already applied to it: 24 tables, RLS enabled **and forced** on every one, zero table grants to `anon`, and the `check_rate_limit` / `verify_and_consume_otp` RPCs in place. Seeded: 8 schools, 5 courses, 2 semesters, and two pre-authorised staff emails (`registrar@saiuniversity.edu.in` → admin, `dean.scds@saiuniversity.edu.in` → faculty).
+All 19 migrations in `supabase/migrations/` are already applied to it: 30 tables, RLS enabled **and forced** on every one, zero table grants to `anon`, and the `check_rate_limit` / `verify_and_consume_otp` RPCs in place. Seeded: 8 schools, 5 courses, 2 semesters, and two pre-authorised staff emails (`registrar@saiuniversity.edu.in` → admin, `dean.scds@saiuniversity.edu.in` → faculty).
 
 The database is intentionally empty of students, offerings and enrolments. Run `supabase/seed_demo_offering.sql` if you want a Fall 2026 course and a six-student roster to test uploads against; the file also contains the two statements that remove it again.
 

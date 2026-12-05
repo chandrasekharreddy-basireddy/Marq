@@ -34,7 +34,8 @@ test("Cryptographic Transcript Token verifies authentic payloads and rejects tam
     schoolCode: "SCDS",
     semester: "Fall 2026",
     publishedCount: 4,
-    weightedAvgPct: 88.5,
+    cgpa: null,
+    meanAssessmentPct: 88.5,
     issuedAt: "2026-12-02T02:00:00Z",
   });
   const ok = verifyTranscriptToken(token);

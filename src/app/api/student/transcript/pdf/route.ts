@@ -41,7 +41,8 @@ export async function GET(req: NextRequest) {
     schoolCode: student.schoolCode,
     semester: semesterParam ?? "Consolidated",
     publishedCount: selected.reduce((sum, s) => sum + s.courses.length, 0),
-    weightedAvgPct: results.cgpa !== null ? Math.round(results.cgpa * 10 * 10) / 10 : 0,
+    cgpa: results.cgpa === null ? null : Math.round(results.cgpa * 100) / 100,
+    meanAssessmentPct: null,
     issuedAt,
   });
 

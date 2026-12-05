@@ -48,7 +48,8 @@ export default async function VerifyTranscriptPage({
               <div>
                 <dt className="text-ink-muted">Published Average</dt>
                 <dd className="mt-0.5 font-mono font-semibold text-sage">
-                  {result.payload.weightedAvgPct}% ({result.payload.publishedCount} items)
+                  {(result.payload.meanAssessmentPct ?? result.payload.cgpa ?? 0)}%
+                  ({result.payload.publishedCount} items)
                 </dd>
               </div>
               <div className="col-span-2">

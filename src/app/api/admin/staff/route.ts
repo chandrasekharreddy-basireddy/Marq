@@ -20,7 +20,9 @@ export async function POST(req: NextRequest) {
   }
 
   const user = await getSessionUser();
-  if (!user || !["admin", "exam_cell"].includes(user.role)) {
+  // Policy: only an administrator changes roles. The exam cell oversees results,
+  // not the staff directory — it could previously demote admins and deans.
+  if (!user || user.role !== "admin") {
     return NextResponse.json({ error: "Admin or Exam Cell access required." }, { status: 403 });
   }
 

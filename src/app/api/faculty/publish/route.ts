@@ -276,8 +276,11 @@ async function snapshotResults(offeringId: string, semester: string, actorId: st
         return {
           student_id: studentId,
           semester,
+          // Null rather than a number nobody can defend: the transcript shows
+          // "incomplete" instead of a fabricated SGPA.
           sgpa: summary?.sgpa ?? null,
           credits_earned: summary?.creditsEarned ?? 0,
+          is_complete: (summary?.sgpa ?? null) !== null,
           computed_at: new Date().toISOString(),
           locked_at: new Date().toISOString(),
         };

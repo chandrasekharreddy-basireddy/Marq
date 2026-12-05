@@ -103,6 +103,22 @@ export async function POST(req: NextRequest) {
   let assignedSchool = staffEntry?.school_code ?? domainCheck.schoolCode;
 
   if (isFirstUser) {
+    // The first account becomes the administrator, so it must prove the operator
+    // set up this installation: an env token, not merely "I got here first".
+    const setupToken = process.env.MARQ_SETUP_TOKEN;
+    if (!setupToken) {
+      return NextResponse.json(
+        { error: "This installation has no administrator yet and MARQ_SETUP_TOKEN is not set. Ask the operator to configure it." },
+        { status: 503 }
+      );
+    }
+    const supplied = (body as { setupToken?: string } | null)?.setupToken ?? "";
+    if (supplied !== setupToken) {
+      return NextResponse.json(
+        { error: "Enter the setup token to create the first administrator account." },
+        { status: 403 }
+      );
+    }
     assignedRole = "admin";
     const sub = (email.split("@")[1] ?? "").split(".")[0].toUpperCase();
     const code = assignedSchool || sub || "SCDS";

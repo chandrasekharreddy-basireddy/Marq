@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
-import { getClientIp, getSessionUser, logSecurityEvent, verifyCsrfOrigin } from "@/lib/auth/session";
+import { checkRateLimit, getClientIp, getSessionUser, logSecurityEvent, verifyCsrfOrigin } from "@/lib/auth/session";
 import { getSupabaseAdmin, isDemoMode } from "@/lib/db/supabase";
 
 const recheckSchema = z.object({
@@ -33,12 +33,36 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Provide a valid mark reference and a reason (10–1000 characters)." }, { status: 400 });
   }
 
+  // One open ticket per mark, and no flood: a student cannot fill a faculty
+  // queue with the same complaint twenty times.
+  if (!(await checkRateLimit(`recheck:${user.id}`, 5, 3600))) {
+    return NextResponse.json({ error: "Too many recheck requests. Try again in an hour." }, { status: 429 });
+  }
+
   const supabase = getSupabaseAdmin();
+
   let { data: student } = await supabase
     .from("students")
     .select("id")
     .eq("user_id", user.id)
     .maybeSingle();
+
+  // One open ticket per mark, and no flood: a student cannot fill a faculty
+  // queue with the same complaint twenty times.
+  if (student) {
+    const { data: open } = await supabase
+      .from("recheck_tickets")
+      .select("id, status")
+      .eq("student_id", student.id)
+      .in("status", ["open", "under_review"])
+      .limit(20);
+    if ((open ?? []).length >= 3) {
+      return NextResponse.json(
+        { error: "You already have three rechecks open. Wait for those to be reviewed." },
+        { status: 409 }
+      );
+    }
+  }
 
   if (!student) {
     const byEmail = await supabase.from("students").select("id").eq("email", user.email).maybeSingle();

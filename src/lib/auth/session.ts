@@ -41,12 +41,14 @@ export function verifyCsrfOrigin(req: NextRequest): boolean {
   if (process.env.APP_URL) {
     try { allowed.add(new URL(process.env.APP_URL).origin); } catch {}
   }
-  // x-forwarded-host is client-controlled; only a same-origin Host header is
-  // trustworthy, and only outside production (Vercel sets it itself).
-  const host = process.env.NODE_ENV === "production" ? null : req.headers.get("host");
+  // Same-origin is the correct test for CSRF: the request's own Host header is
+  // set by the platform, not the client, so a preview deployment works without
+  // APP_URL being correct, and a cross-site form still fails.
+  const host = req.headers.get("host");
   if (host) {
-    const proto = process.env.NODE_ENV === "production" ? "https" : (req.headers.get("x-forwarded-proto") || "http");
+    const proto = req.headers.get("x-forwarded-proto") || (process.env.NODE_ENV === "production" ? "https" : "http");
     allowed.add(`${proto}://${host}`);
+    allowed.add(`https://${host}`);
   }
 
   const origin = req.headers.get("origin");

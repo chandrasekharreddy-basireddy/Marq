@@ -170,14 +170,23 @@ export async function POST(req: NextRequest) {
     patch.status = "draft";
   }
 
-  const { error: updateErr } = await supabase
+  const { data: moved, error: updateErr } = await supabase
     .from("assessments")
     .update(patch)
     .eq("id", assessment.id)
-    .eq("workflow_state", from); // optimistic: refuse a stale transition
+    .eq("workflow_state", from) // optimistic: refuse a stale transition
+    .select("id");
 
   if (updateErr) {
     return NextResponse.json({ error: "Could not update the assessment state." }, { status: 500 });
+  }
+  if (!moved || moved.length === 0) {
+    // Somebody moved it between our read and our write. Say so instead of
+    // reporting a success that never happened.
+    return NextResponse.json(
+      { error: "Someone else changed this assessment a moment ago. Reload and try again." },
+      { status: 409 }
+    );
   }
 
   await logSecurityEvent(user.id, `ASSESSMENT_${parsed.data.action.toUpperCase()}`, assessment.id, getClientIp(req), {

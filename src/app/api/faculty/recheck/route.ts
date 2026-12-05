@@ -34,6 +34,12 @@ export async function POST(req: NextRequest) {
   }
 
   const parsed = resolveSchema.safeParse(body);
+  if (parsed.success && parsed.data.status === "resolved_updated" && (parsed.data.newScore ?? null) === null) {
+    return NextResponse.json(
+      { error: "Enter the corrected score, or resolve the recheck as unchanged." },
+      { status: 400 }
+    );
+  }
   if (!parsed.success) {
     return NextResponse.json({ error: "Invalid recheck resolution payload." }, { status: 400 });
   }

@@ -420,21 +420,40 @@ export async function POST(req: NextRequest) {
     }
   }
 
-  // Batched upsert: one request per 500 cells instead of one request per cell.
-  const markRows = Array.from(pendingMarks.values());
+  // One transaction for the whole commit. The old path ran a separate upsert per
+  // 500 cells, so a failure halfway left assessments with no marks and students
+  // enrolled with nothing recorded. commit_marksheet() either lands or rolls back.
+  const assessmentPayload = Array.from(assessmentMap.entries()).map(([title, a]) => ({
+    title,
+    max_marks: a.maxMarks,
+  }));
+  const rowPayload = parsed.rows.map((r) => ({
+    prn: r.prn,
+    full_name: r.fullName,
+    email: r.email,
+    section: r.section,
+    scores: r.scores.map((cell) => ({
+      title: cell.assessmentTitle,
+      score: cell.score,
+      status: cell.attendanceStatus,
+    })),
+  }));
+
   let updatedCells = 0;
   const failedBatches: string[] = [];
+  const { data: commitData, error: commitErr } = await supabase.rpc("commit_marksheet", {
+    p_offering: offeringId,
+    p_actor: user.id,
+    p_assessments: assessmentPayload,
+    p_rows: rowPayload,
+  });
 
-  for (let i = 0; i < markRows.length; i += MARK_UPSERT_CHUNK) {
-    const batch = markRows.slice(i, i + MARK_UPSERT_CHUNK);
-    const { error: upErr } = await supabase
-      .from("marks")
-      .upsert(batch, { onConflict: "assessment_id,student_id" });
-    if (upErr) {
-      failedBatches.push(upErr.message);
-    } else {
-      updatedCells += batch.length;
-    }
+  if (commitErr) {
+    failedBatches.push(commitErr.message);
+  } else {
+    const summary = commitData as { marks?: number; created?: number; matched?: number } | null;
+    updatedCells = Number(summary?.marks ?? 0);
+    if (summary?.created) provisionalRows += Number(summary.created);
   }
 
   await supabase.from("upload_audit_logs").insert({
@@ -476,7 +495,7 @@ export async function POST(req: NextRequest) {
     matchedRows,
     unmatchedRows,
     updatedCells,
-    attemptedCells: markRows.length,
+    attemptedCells: updatedCells,
     skippedOutOfRange,
     archetype: parsed.archetype,
   };
@@ -488,7 +507,7 @@ export async function POST(req: NextRequest) {
         ok: false,
         committed: true,
         partial: true,
-        error: `Saved ${updatedCells} of ${markRows.length} mark cells. ${failedBatches.length} batch(es) failed — re-upload the sheet to complete it.`,
+        error: `The commit was rolled back — nothing was saved. ${failedBatches[0] ?? ""}`,
         detail: failedBatches[0],
         summary,
         warnings,

@@ -13,6 +13,13 @@ export default async function VerifyTranscriptPage({
   const token = rawToken || "";
   const result = token ? verifyTranscriptToken(token) : { valid: false };
 
+  // CGPA is a 10-point score, not a percentage: the PDF transcript carries a
+  // CGPA and no assessment mean, and printing it as "8.42%" misread a 10-point
+  // average as a failing one. Render whichever the token actually carries.
+  const meanPct = typeof result.payload?.meanAssessmentPct === "number" ? result.payload.meanAssessmentPct : null;
+  const cgpa = typeof result.payload?.cgpa === "number" ? result.payload.cgpa : null;
+  const publishedCount = result.payload?.publishedCount ?? 0;
+
   return (
     <main className="mx-auto max-w-xl px-4 py-16">
       <div className="editorial-card p-8">
@@ -46,10 +53,13 @@ export default async function VerifyTranscriptPage({
                 </dd>
               </div>
               <div>
-                <dt className="text-ink-muted">Published Average</dt>
+                <dt className="text-ink-muted">{meanPct !== null ? "Published Average" : "CGPA"}</dt>
                 <dd className="mt-0.5 font-mono font-semibold text-sage">
-                  {(result.payload.meanAssessmentPct ?? result.payload.cgpa ?? 0)}%
-                  ({result.payload.publishedCount} items)
+                  {meanPct !== null
+                    ? `${meanPct}% (${publishedCount} items)`
+                    : cgpa !== null
+                      ? `${cgpa.toFixed(2)} / 10`
+                      : "Not recorded"}
                 </dd>
               </div>
               <div className="col-span-2">

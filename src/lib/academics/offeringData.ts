@@ -111,6 +111,13 @@ export interface OfferingAssessment {
   submissionDeadline: string | null;
   publishedAt: string | null;
   recheckClosesAt: string | null;
+  /** The plan group this assessment belongs to, when the offering has one. */
+  groupId: string | null;
+  groupName: string | null;
+  /** The group's share of the course, entered once for the whole group. */
+  groupWeightPct: number | null;
+  /** How many of the group's assessments count (best-of-N). */
+  groupBestOf: number | null;
 }
 
 export interface MarkCell {
@@ -125,22 +132,35 @@ export interface MarkCell {
 export async function loadAssessments(supabase: Supabase, offeringId: string): Promise<OfferingAssessment[]> {
   const { data, error } = await supabase
     .from("assessments")
-    .select("id, title, max_marks, weightage_pct, status, workflow_state, submission_deadline, published_at, recheck_closes_at, created_at")
+    .select(
+      "id, title, max_marks, weightage_pct, status, workflow_state, submission_deadline, published_at, recheck_closes_at, created_at, group_id, assessment_groups(name, weight_pct, best_of_n)"
+    )
     .eq("offering_id", offeringId)
     .order("created_at");
   if (error) throw new Error("Could not load assessments.");
 
-  return (data ?? []).map((row) => ({
-    id: row.id as string,
-    title: row.title as string,
-    maxMarks: Number(row.max_marks),
-    weightagePct: Number(row.weightage_pct),
-    status: row.status as "draft" | "published",
-    workflowState: ((row.workflow_state as string) ?? "draft") as OfferingAssessment["workflowState"],
-    submissionDeadline: (row.submission_deadline as string) ?? null,
-    publishedAt: (row.published_at as string) ?? null,
-    recheckClosesAt: (row.recheck_closes_at as string) ?? null,
-  }));
+  return (data ?? []).map((row) => {
+    // weight_pct is NUMERIC, so PostgREST may hand it back as a string.
+    const group = (row as unknown as {
+      assessment_groups?: { name?: string; weight_pct?: number | string | null; best_of_n?: number | null } | null;
+    }).assessment_groups;
+    const groupWeight = group?.weight_pct === null || group?.weight_pct === undefined ? null : Number(group.weight_pct);
+    return {
+      id: row.id as string,
+      title: row.title as string,
+      maxMarks: Number(row.max_marks),
+      weightagePct: Number(row.weightage_pct),
+      status: row.status as "draft" | "published",
+      workflowState: ((row.workflow_state as string) ?? "draft") as OfferingAssessment["workflowState"],
+      submissionDeadline: (row.submission_deadline as string) ?? null,
+      publishedAt: (row.published_at as string) ?? null,
+      recheckClosesAt: (row.recheck_closes_at as string) ?? null,
+      groupId: ((row.group_id as string | null) ?? null),
+      groupName: group?.name ?? null,
+      groupWeightPct: groupWeight !== null && Number.isFinite(groupWeight) ? groupWeight : null,
+      groupBestOf: group?.best_of_n ?? null,
+    };
+  });
 }
 
 export async function loadMarks(
@@ -195,6 +215,12 @@ export function buildResultCourses(
         weightagePct: assessment.weightagePct,
         score: cell?.score ?? null,
         attendanceStatus: cell?.attendanceStatus ?? "pending",
+        // Without these the engine never sees a plan and scores the course
+        // flat, out of the raw maxima instead of the group weights.
+        groupId: assessment.groupId,
+        groupName: assessment.groupName,
+        groupWeightPct: assessment.groupWeightPct,
+        groupBestOf: assessment.groupBestOf,
       };
     });
 

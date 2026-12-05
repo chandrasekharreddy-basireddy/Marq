@@ -1,4 +1,5 @@
 import * as XLSX from "@e965/xlsx";
+import { headerAliasMatch } from "@/lib/parser/sheetParser";
 
 export interface ParsedAttendanceRow {
   rowNumber: number;
@@ -43,13 +44,11 @@ function norm(v: unknown): string {
   return String(v ?? "").trim().toLowerCase().replace(/\s+/g, " ");
 }
 
-const EXACT_ONLY = new Set(["id", "prn"]);
-
+// Same whole-word rule as the marksheet parser: a header that merely contains
+// an alias ("Second Session Held", "Application of Statistics") is a value
+// column, not the PRN or application-number column.
 function matchAlias(h: string, list: string[]): boolean {
-  const n = norm(h);
-  return list.some((a) =>
-    EXACT_ONLY.has(a) ? n === a || n.startsWith(`${a} `) || n.endsWith(` ${a}`) : n === a || n.includes(a)
-  );
+  return headerAliasMatch(h, list);
 }
 
 export function isAttendanceWorkbook(buffer: ArrayBuffer | Buffer, filename: string): boolean {

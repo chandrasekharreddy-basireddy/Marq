@@ -120,11 +120,35 @@ function norm(v: unknown): string {
 // "mid-term") must match the whole header, never a substring.
 const EXACT_ONLY = new Set(["id", "prn"]);
 
-function matchesAny(header: string, aliases: string[]): boolean {
+/**
+ * True when `alias` appears in `header` as a whole word, never as a fragment.
+ *
+ * A plain `includes()` let a column called "Second Quiz (10)" match the "sec"
+ * alias and be read as a section, and "Assignment 2" match "app"; the marks in
+ * those columns were then never read. "ETA Group" and "Lab Sec 8" still match
+ * on their own words.
+ */
+function aliasHit(header: string, alias: string): boolean {
+  let from = 0;
+  for (;;) {
+    const at = header.indexOf(alias, from);
+    if (at === -1) return false;
+    const before = at === 0 ? "" : header[at - 1];
+    const after = header[at + alias.length] ?? "";
+    if (!/[a-z0-9]/.test(before) && !/[a-z0-9]/.test(after)) return true;
+    from = at + 1;
+  }
+}
+
+export function headerAliasMatch(header: string, aliases: string[]): boolean {
   const h = norm(header);
   return aliases.some((a) =>
-    EXACT_ONLY.has(a) ? h === a || h.startsWith(`${a} `) || h.endsWith(` ${a}`) : h === a || h.includes(a)
+    EXACT_ONLY.has(a) ? h === a || h.startsWith(`${a} `) || h.endsWith(` ${a}`) : aliasHit(h, a)
   );
+}
+
+function matchesAny(header: string, aliases: string[]): boolean {
+  return headerAliasMatch(header, aliases);
 }
 
 function parseMaxMarksFromHeader(header: string): {
@@ -269,17 +293,22 @@ export function parseMarksheetBuffer(
   rawHeaders.forEach((h, idx) => {
     const n = norm(h);
     if (!n || isIgnoredHeader(n)) return;
-    if (prnCol === -1 && matchesAny(n, IDENTITY_ALIASES.prn)) {
+    // A header that states its own maximum is an assessment column, whatever
+    // words it contains: "Group Project (20)" used to be swallowed by the
+    // "group" section alias and "Application of Concepts (15)" by
+    // "application", so those marks were never read.
+    const statedMax = parseMaxMarksFromHeader(h).explicit;
+    if (!statedMax && prnCol === -1 && matchesAny(n, IDENTITY_ALIASES.prn)) {
       prnCol = idx;
-    } else if (provCol === -1 && matchesAny(n, IDENTITY_ALIASES.provisional)) {
+    } else if (!statedMax && provCol === -1 && matchesAny(n, IDENTITY_ALIASES.provisional)) {
       provCol = idx;
-    } else if (appCol === -1 && matchesAny(n, IDENTITY_ALIASES.application)) {
+    } else if (!statedMax && appCol === -1 && matchesAny(n, IDENTITY_ALIASES.application)) {
       appCol = idx;
-    } else if (emailCol === -1 && matchesAny(n, IDENTITY_ALIASES.email)) {
+    } else if (!statedMax && emailCol === -1 && matchesAny(n, IDENTITY_ALIASES.email)) {
       emailCol = idx;
-    } else if (nameCol === -1 && matchesAny(n, IDENTITY_ALIASES.name)) {
+    } else if (!statedMax && nameCol === -1 && matchesAny(n, IDENTITY_ALIASES.name)) {
       nameCol = idx;
-    } else if (sectionCol === -1 && matchesAny(n, IDENTITY_ALIASES.section)) {
+    } else if (!statedMax && sectionCol === -1 && matchesAny(n, IDENTITY_ALIASES.section)) {
       sectionCol = idx;
     } else {
       const { cleanTitle, maxMarks, explicit } = parseMaxMarksFromHeader(h);

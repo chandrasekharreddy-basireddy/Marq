@@ -10,6 +10,7 @@ import {
   validatePasswordStrength,
   verifyPassword,
 } from "../src/lib/auth/crypto";
+import * as XLSX from "@e965/xlsx";
 import { parseMarksheetBuffer, parseScoreValue } from "../src/lib/parser/sheetParser";
 
 test("Domain validation accepts student school subdomains and root faculty/admin domain", () => {
@@ -103,4 +104,36 @@ test("All 5 synthetic Batch 2029 Excel marksheets parse cleanly", () => {
   assert.equal(eta.rows.length, 3);
   assert.equal(eta.rows[0].applicationNo, "SAI2025APP0412");
   assert.equal(eta.rows[0].scores[0].attendanceStatus, "absent");
+});
+
+test("A header that only contains an identity alias stays an assessment column", () => {
+  // "Second Quiz" carries "sec", "Group Project" carries "group" and
+  // "Application of Concepts" carries "application" — all three used to be
+  // read as identity/section columns, so the marks in them were dropped.
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(
+    wb,
+    XLSX.utils.aoa_to_sheet([
+      ["PRN", "Student Name", "Lab Sec", "Second Quiz (10)", "Group Project (20)", "Application of Concepts (15)"],
+      ["2025SCDS0042", "Aarav Menon", "Lab Sec 8", 8, 17, 12],
+    ]),
+    "Sheet1"
+  );
+  const buf = XLSX.write(wb, { type: "buffer", bookType: "xlsx" }) as Buffer;
+  const parsed = parseMarksheetBuffer(buf, "hijack.xlsx");
+
+  assert.deepEqual(
+    parsed.assessmentColumns.map((c) => c.title),
+    ["Second Quiz", "Group Project", "Application of Concepts"]
+  );
+  assert.deepEqual(
+    parsed.assessmentColumns.map((c) => c.maxMarks),
+    [10, 20, 15]
+  );
+  // "Lab Sec" states no maximum, so it is still the section column.
+  assert.equal(parsed.rows[0].section, "Lab Sec 8");
+  assert.deepEqual(
+    parsed.rows[0].scores.map((s) => s.score),
+    [8, 17, 12]
+  );
 });

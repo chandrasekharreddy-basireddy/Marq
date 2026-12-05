@@ -44,6 +44,15 @@ export async function saveOfflineMarks(userId: string, payload: unknown): Promis
   }
 }
 
+/** A snapshot older than this is not shown: a rechecked mark must not live on. */
+export const OFFLINE_TTL_MS = 24 * 60 * 60 * 1000;
+
+export function isStaleSnapshot(syncedAt: string): boolean {
+  const at = new Date(syncedAt).getTime();
+  if (!Number.isFinite(at)) return true;
+  return Date.now() - at > OFFLINE_TTL_MS;
+}
+
 export async function loadOfflineMarks(userId: string): Promise<OfflineMarksSnapshot | null> {
   try {
     const db = await openDb();
@@ -54,7 +63,11 @@ export async function loadOfflineMarks(userId: string): Promise<OfflineMarksSnap
       req.onerror = () => reject(req.error);
     });
     db.close();
-    return record && record.userId === userId ? record : null;
+    if (!record || record.userId !== userId) return null;
+    // Expired snapshots are discarded rather than shown: an offline screen
+    // displaying a mark that was corrected an hour ago is worse than no screen.
+    if (isStaleSnapshot(record.syncedAt)) return null;
+    return record;
   } catch {
     return null;
   }

@@ -171,7 +171,7 @@ export function StudentPortal({ demoMode, userId }: StudentPortalProps) {
           const snap = cached.payload as { marks: DemoAssessmentMark[]; rechecks: DemoRecheckTicket[] };
           setMarks(snap.marks || []);
           setRechecks(snap.rechecks || []);
-          setOfflineBanner(`Offline mode — synced ${new Date(cached.syncedAt).toLocaleString()}`);
+          setOfflineBanner(`Showing saved marks from ${new Date(cached.syncedAt).toLocaleString()}. They may have changed since — reconnect to refresh.`);
           setProfileState("ready");
         } else if (active) {
           setProfileState("error");

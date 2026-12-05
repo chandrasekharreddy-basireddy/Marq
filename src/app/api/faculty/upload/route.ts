@@ -320,6 +320,25 @@ export async function POST(req: NextRequest) {
     }
   }
 
+  // The same student twice in one sheet silently overwrites the first row.
+  // Name them so the faculty can fix the file instead of wondering.
+  {
+    const seen = new Map<string, number>();
+    const duplicates: string[] = [];
+    for (const row of parsed.rows) {
+      const key = (row.prn ?? row.provisionalNo ?? row.email ?? row.fullName ?? "").toUpperCase();
+      if (!key) continue;
+      const count = (seen.get(key) ?? 0) + 1;
+      seen.set(key, count);
+      if (count === 2) duplicates.push(row.prn ?? row.fullName ?? key);
+    }
+    if (duplicates.length > 0) {
+      parsed.warnings.push(
+        `${duplicates.length} student(s) appear more than once in this sheet (${duplicates.slice(0, 5).join(", ")}). The first row for each is kept.`
+      );
+    }
+  }
+
   const { byPrn, byProv, byApp, byEmail } = await getEnrolledStudentMaps(supabase, offeringId);
 
   let matchedRows = 0;

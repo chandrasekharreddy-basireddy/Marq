@@ -322,6 +322,14 @@ async function notifyStudents(
 
   if (rows.length > 0) {
     await supabase.from("email_queue").insert(rows);
+    // Drain straight away so mail is not held until the nightly cron. Best
+    // effort: if this fails the cron still picks the rows up.
+    const appUrl = process.env.APP_URL || "";
+    if (appUrl) {
+      void fetch(`${appUrl}/api/cron/drain-email`, {
+        headers: process.env.CRON_SECRET ? { authorization: `Bearer ${process.env.CRON_SECRET}` } : {},
+      }).catch(() => undefined);
+    }
   }
 
   await notifyUsers({

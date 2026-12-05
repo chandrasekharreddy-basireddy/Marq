@@ -22,7 +22,7 @@ export async function GET() {
       mode: isDemoMode() ? "demo" : "production",
       build: stamp,
       // Whether the database is reachable is an operational detail, not public.
-      ok: db === "connected",
+      ok: db === "ok",
       timestamp: new Date().toISOString(),
     },
     { headers: { "Cache-Control": "no-store" } }

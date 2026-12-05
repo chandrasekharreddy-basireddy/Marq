@@ -101,6 +101,24 @@ function weightOf(mark: ResultMark, allZeroWeights: boolean): number {
   return mark.weightagePct > 0 ? mark.weightagePct : 0;
 }
 
+/** The group's share of the course. Every member carries it; read the first set one. */
+function groupWeightOf(marks: ResultMark[]): number {
+  for (const m of marks) {
+    const w = m.groupWeightPct;
+    if (typeof w === "number" && Number.isFinite(w) && w > 0) return w;
+  }
+  return 0;
+}
+
+/** How many of the group's assessments count. Defaults to all of them. */
+function groupBestOf(marks: ResultMark[]): number {
+  for (const m of marks) {
+    const b = m.groupBestOf;
+    if (typeof b === "number" && Number.isFinite(b) && b > 0) return Math.min(Math.floor(b), marks.length);
+  }
+  return marks.length;
+}
+
 /**
  * Group-weighted result: each group's best N marks are averaged, and that single
  * number carries the group's percentage of the course. Groups total 100, so the
@@ -109,6 +127,10 @@ function weightOf(mark: ResultMark, allZeroWeights: boolean): number {
 function computeGroupedResult(course: ResultCourse): {
   pct: number | null;
   assessedWeightPct: number;
+  completedWeight: number;
+  remainingWeight: number;
+  totalWeight: number;
+  gradedAssessments: number;
   isComplete: boolean;
   hasWithheld: boolean;
 } {
@@ -119,16 +141,33 @@ function computeGroupedResult(course: ResultCourse): {
     list.push(mark);
     groups.set(mark.groupId, list);
   }
-  if (groups.size === 0) return { pct: null, assessedWeightPct: 0, isComplete: false, hasWithheld: false };
+  const empty = {
+    pct: null,
+    assessedWeightPct: 0,
+    completedWeight: 0,
+    remainingWeight: 0,
+    totalWeight: 0,
+    gradedAssessments: 0,
+    isComplete: false,
+    hasWithheld: false,
+  };
+  if (groups.size === 0) return empty;
 
   let weighted = 0;
   let totalWeight = 0;
+  let assessedWeight = 0;
+  let gradedCount = 0;
   let complete = true;
   let hasWithheld = false;
 
   for (const [, marks] of groups) {
-    const weight = marks[0].groupWeightPct ?? 0;
-    if (weight <= 0) continue;
+    // A group with no weight is a broken plan, not a group to skip quietly: the
+    // marks inside it would vanish from the total and inflate every other group.
+    const weight = groupWeightOf(marks);
+    if (weight <= 0) {
+      complete = false;
+      continue;
+    }
     totalWeight += weight;
 
     const graded = marks
@@ -139,10 +178,14 @@ function computeGroupedResult(course: ResultCourse): {
       }));
     if (marks.some((m) => m.attendanceStatus === "withheld")) hasWithheld = true;
 
-    const best = marks[0].groupBestOf && marks[0].groupBestOf > 0 ? marks[0].groupBestOf : marks.length;
-    if (graded.length < Math.min(best, marks.length)) complete = false;
+    // The best-of is only final once every assessment in the group is graded —
+    // a pending mark could still displace one of the N that count.
+    if (graded.length < marks.length) complete = false;
+    gradedCount += graded.length;
+    assessedWeight += weight * (marks.length > 0 ? graded.length / marks.length : 0);
 
     // Best N of the group; an absent counts as 0 but still occupies a slot.
+    const best = groupBestOf(marks);
     const top = graded
       .sort((a, b) => b.pct - a.pct)
       .slice(0, best);
@@ -150,7 +193,9 @@ function computeGroupedResult(course: ResultCourse): {
       complete = false;
       continue;
     }
-    const groupPct = top.reduce((sum, g) => sum + g.pct, 0) / best;
+    // Average over the marks actually counted, not over N: a group graded 1 of
+    // its 2 best-of slots would otherwise report half of what the student earned.
+    const groupPct = top.reduce((sum, g) => sum + g.pct, 0) / top.length;
     weighted += (groupPct * weight) / 100;
   }
 
@@ -159,7 +204,11 @@ function computeGroupedResult(course: ResultCourse): {
     pct,
     // How much of the course has been assessed so far: 15% after the quizzes,
     // 40% after the mid-term. The student dashboard shows this beside the score.
-    assessedWeightPct: round2(totalWeight),
+    assessedWeightPct: round2(assessedWeight),
+    completedWeight: round2(assessedWeight),
+    remainingWeight: round2(Math.max(0, totalWeight - assessedWeight)),
+    totalWeight: round2(totalWeight),
+    gradedAssessments: gradedCount,
     isComplete: complete && !hasWithheld && totalWeight >= 99.99,
     hasWithheld,
   };
@@ -184,16 +233,22 @@ export function computeCourseResult(course: ResultCourse): CourseResult {
       semester: course.semester,
       sectionLabel: course.sectionLabel,
       pct: grouped.pct,
+      // Completed work is scored exactly as earned, so the two agree; the fields
+      // that matter are the ones the flat path also fills — the semester SGPA
+      // counts a course only when gradedAssessments > 0, and the portal renders
+      // marks, so an object missing them silently dropped the course.
       completedPct: grouped.pct,
       assessedWeightPct: grouped.assessedWeightPct,
       grade,
       gradePoints: grouped.isComplete && typeof points === "number" ? points : null,
-      totalWeight: 100,
-      completedWeight: grouped.isComplete ? 100 : 0,
-      remainingWeight: grouped.isComplete ? 0 : 100,
+      completedWeight: grouped.completedWeight,
+      remainingWeight: grouped.remainingWeight,
       isComplete: grouped.isComplete,
+      gradedAssessments: grouped.gradedAssessments,
+      totalAssessments: course.marks.length,
       targets: TARGET_GRADES.map((letter) => ({ letter, neededPct: null })),
-    } as unknown as CourseResult;
+      marks: course.marks,
+    };
   }
 
   const allZeroWeights = course.marks.every((m) => !m.weightagePct || m.weightagePct <= 0);

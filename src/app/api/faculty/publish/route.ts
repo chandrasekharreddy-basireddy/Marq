@@ -122,7 +122,7 @@ export async function POST(req: NextRequest) {
     const { data: term } = await supabase
       .from("semesters")
       .select("is_locked")
-      .eq("name", offering.semester)
+      .eq("name", offering.semester.trim())
       .maybeSingle();
     if (term?.is_locked) {
       return NextResponse.json(
@@ -198,7 +198,7 @@ export async function POST(req: NextRequest) {
   // Publishing is the moment results become official: snapshot them and tell
   // the students. Everything after this reads the snapshot, not live marks.
   if (parsed.data.action === "published") {
-    await snapshotResults(offering.id, offering.semester, user.id);
+    await snapshotResults(offering.id, offering.semester.trim(), user.id);
     await notifyStudents(offering, assessment.id as string, assessment.title as string);
   }
 
@@ -250,7 +250,7 @@ async function snapshotResults(offeringId: string, semester: string, actorId: st
         .from("course_results")
         .select("student_id, pct, grade, grade_points, credits, is_complete, semester")
         .in("student_id", studentIds)
-        .eq("semester", semester);
+        .eq("semester", semester.trim());
 
       const semRows = Array.from(byStudent.entries()).map(([studentId, own]) => {
         const list2 = (allLocked ?? []).filter((r) => r.student_id === studentId);

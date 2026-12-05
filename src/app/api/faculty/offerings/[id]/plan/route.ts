@@ -105,7 +105,7 @@ export async function POST(req: NextRequest, ctx: Ctx) {
     const { data: term } = await supabase
       .from("semesters")
       .select("is_locked")
-      .eq("name", offering.semester)
+      .eq("name", offering.semester.trim())
       .maybeSingle();
     if (term?.is_locked) {
       return NextResponse.json(

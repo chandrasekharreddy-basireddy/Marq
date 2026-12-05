@@ -68,7 +68,7 @@ export async function POST(req: NextRequest, ctx: Ctx) {
   const { data: semRow } = await supabase
     .from("semesters")
     .select("is_locked")
-    .eq("name", semester)
+    .eq("name", semester.trim())
     .maybeSingle();
   if (semRow?.is_locked) {
     return NextResponse.json({ error: `Semester '${semester}' is frozen. Roster import is closed.` }, { status: 423 });

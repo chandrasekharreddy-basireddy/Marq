@@ -79,7 +79,7 @@ export async function DELETE(req: NextRequest, ctx: Ctx) {
   const { data: sem } = await supabase
     .from("semesters")
     .select("is_locked")
-    .eq("name", (offering as { semester: string }).semester)
+    .eq("name", (offering as { semester: string }).semester.trim())
     .maybeSingle();
   if (sem?.is_locked) {
     return NextResponse.json(

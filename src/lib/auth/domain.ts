@@ -19,18 +19,15 @@ const DEFAULT_ALLOWED_SUBDOMAINS = [
   "som",
 ];
 
-const SUBDOMAIN_TO_SCHOOL: Record<string, string> = {
-  scds: "SCDS",
-  soai: "SoAI",
-  sas: "SAS",
-  sob: "SoB",
-  sot: "SoT",
-  law: "Law",
-  sol: "Law",
-  media: "Media",
-  som: "Media",
-  sahs: "SAHS",
-};
+/**
+ * The schools table is the source of truth for which subdomain belongs to which
+ * school. This map only decides the *default code* when no row exists yet: the
+ * subdomain, uppercased. An administrator renames the school afterwards, and
+ * nothing here can file a student under the wrong faculty by guessing.
+ */
+function defaultSchoolCodeFor(subdomain: string): string {
+  return subdomain.toUpperCase();
+}
 
 // Strict ASCII-only, anchored regex: allows root @saiuniversity.edu.in OR single-level @<sub>.saiuniversity.edu.in
 // Blocks lookalikes (evil.saiuniversity.edu.in.attacker.com), nested subdomains, spaces, '+' tags, and Unicode homoglyphs.
@@ -91,7 +88,8 @@ export function validateSaiUniversityEmail(rawEmail: string): DomainValidationRe
     }
   }
 
-  const schoolCode = subdomain ? (SUBDOMAIN_TO_SCHOOL[subdomain] ?? null) : null;
+  // The code defaults to the subdomain itself; the schools table names it.
+  const schoolCode = subdomain ? defaultSchoolCodeFor(subdomain) : null;
   return {
     valid: true,
     normalizedEmail,

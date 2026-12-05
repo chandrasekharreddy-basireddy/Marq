@@ -25,7 +25,10 @@ test("Domain validation accepts student school subdomains and root faculty/admin
 
   const ai = validateSaiUniversityEmail("student-29@soai.saiuniversity.edu.in");
   assert.equal(ai.valid, true);
-  assert.equal(ai.schoolCode, "SoAI");
+  // School codes are no longer guessed from a hardcoded map (sol used to file a
+  // student under Law). The subdomain, uppercased, is the default code; the
+  // administrator names the school in the setup console.
+  assert.equal(ai.schoolCode, "SOAI");
 });
 
 test("Domain validation rejects lookalikes, nested subdomains, unapproved subdomains, and homoglyphs", () => {

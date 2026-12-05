@@ -21,7 +21,8 @@ export async function GET() {
       service: "marq-saiu-portal",
       mode: isDemoMode() ? "demo" : "production",
       build: stamp,
-      database: db,
+      // Whether the database is reachable is an operational detail, not public.
+      ok: db === "connected",
       timestamp: new Date().toISOString(),
     },
     { headers: { "Cache-Control": "no-store" } }

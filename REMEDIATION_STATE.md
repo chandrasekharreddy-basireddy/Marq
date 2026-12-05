@@ -1,6 +1,6 @@
 # Marq remediation state
 
-Last updated: 2026-12-06, commit `9899359`.
+Last updated: 2026-12-06, commit `bbf77f4`.
 
 Each scheduled run: pick the next unchecked item, fix it, run
 `./node_modules/.bin/tsc --noEmit`, `NODE_OPTIONS=--jitless ./node_modules/.bin/tsx --test tests/*.test.ts`,
@@ -37,9 +37,9 @@ for the evidence on each. Known ones:
 - [x] H-06 untrimmed `NEW.semester` bypasses freeze — `9899359`, migration **024**. `ensure_semester_exists()` now writes `trim(NEW.semester)` back into the offering, 024 merges whitespace-variant `semesters` rows (a lock on any variant wins) and repoints offerings, and the four lookups that compared the raw column (`admin/offerings/[id]`, its `roster`, `faculty/offerings/[id]/plan`, `faculty/publish`) trim first. **Apply 024 to Supabase.**
 - [x] H-07 `guard_marks_attribution()` breaks `updated_by ON DELETE SET NULL` — `9899359`, migration **025**. A null `updated_by` is now allowed only on an UPDATE that changed nothing but the attribution, which is exactly what the FK action does; inserts and real edits with a null are still refused. **Apply 025 to Supabase.**
 - [x] H-11 grouped scoring defects in `results.ts` — `9899359`. The grouped result is a real `CourseResult` now (`marks`, `gradedAssessments`, `totalAssessments`, honest `completedWeight`/`remainingWeight`) — without the counts a grouped course never reached `provisionalSgpa`. A group counts as complete only when every assessment in it is graded, a best-of-N group is averaged over the slots actually filled, `assessedWeightPct` is the graded share rather than the whole plan, an unweighted group blocks completion instead of vanishing from the denominator, and group weight/best-of are read from any member, not only the first. Covered by `tests/grouped-scoring.test.ts`.
-- [ ] H-12 `offeringData.ts` omits `assessment_groups` — next up: `buildResultCourses` never sets `groupId`/`groupWeightPct`/`groupBestOf`, so real data still falls through to flat scoring.
-- [ ] H-13 `/verify` renders CGPA as a percentage
-- [ ] H-15 parser header substring hijacking
+- [x] **H-12** `offeringData.ts` omits `assessment_groups` — `bbf77f4`. `loadAssessments` now embeds the group (`group_id`, `assessment_groups(name, weight_pct, best_of_n)`, with `weight_pct` coerced from NUMERIC) and `buildResultCourses` copies `groupId`/`groupName`/`groupWeightPct`/`groupBestOf` onto every `ResultMark`, so a planned course is scored by its group weights instead of falling through to flat scoring out of the raw maxima.
+- [x] **H-13** `/verify` renders CGPA as a percentage — `bbf77f4`. The page read `meanAssessmentPct ?? cgpa` and appended `%`, so a PDF transcript (which carries a 10-point CGPA and no assessment mean) verified as e.g. "8.42%". It now shows the assessment mean with its item count when the token has one, otherwise `CGPA 8.42 / 10`, and "Not recorded" when the token carries neither.
+- [x] **H-15** parser header substring hijacking — `bbf77f4`. Alias matching is whole-word (`aliasHit` / `headerAliasMatch` in `sheetParser.ts`, reused by `attendanceParser.ts`), so a column called "Second Quiz (10)" no longer matches the `sec` alias and becomes an assessment. A header that states its own maximum is always an assessment column, so "Group Project (20)" and "Application of Concepts (15)" keep their marks instead of being swallowed by the `group` / `application` aliases. Covered by a new test in `tests/auth-and-parser.test.ts`; "Lab Sec", "ETA Group" and the five sample marksheets parse exactly as before.
 - [ ] H-16 14 of 23 GET routes omit `Cache-Control: no-store, private`
 - [ ] H-17 push subscriptions survive logout
 

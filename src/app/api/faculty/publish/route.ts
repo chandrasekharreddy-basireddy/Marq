@@ -12,7 +12,7 @@ import {
   loadOffering,
   loadRoster,
 } from "@/lib/academics/offeringData";
-import { computeCourseResult, computeSemesterResults } from "@/lib/academics/results";
+import { computeCourseResult, computeSemesterResults, isTermFinal } from "@/lib/academics/results";
 
 export const maxDuration = 60;
 
@@ -248,14 +248,31 @@ async function snapshotResults(offeringId: string, semester: string, actorId: st
       const studentIds = Array.from(byStudent.keys());
       const { data: allLocked } = await supabase
         .from("course_results")
-        .select("student_id, pct, grade, grade_points, credits, is_complete, semester")
+        .select("student_id, offering_id, pct, grade, grade_points, credits, is_complete, semester")
         .in("student_id", studentIds)
         .eq("semester", semester.trim());
+
+      // What the student is actually enrolled in for this term: a locked SGPA is
+      // only final when it covers all of it.
+      const { data: semesterOfferings } = await supabase
+        .from("course_offerings")
+        .select("id")
+        .eq("semester", semester.trim());
+      const offeringIds = (semesterOfferings ?? []).map((o) => o.id as string);
+      const { data: enrolledRows } =
+        offeringIds.length > 0
+          ? await supabase
+              .from("enrollments")
+              .select("student_id, offering_id")
+              .in("student_id", studentIds)
+              .in("offering_id", offeringIds)
+          : { data: [] as { student_id: string; offering_id: string }[] };
+      const enrolled = (enrolledRows ?? []) as { student_id: string; offering_id: string }[];
 
       const semRows = Array.from(byStudent.entries()).map(([studentId, own]) => {
         const list2 = (allLocked ?? []).filter((r) => r.student_id === studentId);
         const courses = (list2.length > 0 ? list2 : own).map((r) => ({
-          offeringId,
+          offeringId: (r.offering_id as string | undefined) ?? offeringId,
           courseCode: "",
           courseTitle: "",
           credits: r.credits,
@@ -273,14 +290,19 @@ async function snapshotResults(offeringId: string, semester: string, actorId: st
           targets: [],
         }));
         const summary = computeSemesterResults(courses as never)[0];
+        const final = isTermFinal(
+          enrolled.filter((e) => e.student_id === studentId).map((e) => e.offering_id),
+          courses.map((c) => ({ offeringId: c.offeringId, isComplete: c.isComplete }))
+        );
         return {
           student_id: studentId,
           semester,
           // Null rather than a number nobody can defend: the transcript shows
-          // "incomplete" instead of a fabricated SGPA.
-          sgpa: summary?.sgpa ?? null,
+          // "incomplete" instead of a fabricated SGPA. A term is final only
+          // once every enrolled course is locked and complete (policy C-05).
+          sgpa: final ? summary?.sgpa ?? null : null,
           credits_earned: summary?.creditsEarned ?? 0,
-          is_complete: (summary?.sgpa ?? null) !== null,
+          is_complete: final && (summary?.sgpa ?? null) !== null,
           computed_at: new Date().toISOString(),
           locked_at: new Date().toISOString(),
         };

@@ -384,6 +384,21 @@ export function computeSemesterResults(courses: ResultCourse[]): SemesterResult[
   return out.sort((a, b) => semesterOrder(b.semester) - semesterOrder(a.semester));
 }
 
+/**
+ * A term is final only when every course the student is enrolled in for it has
+ * a locked result, and that result is complete. One published subject out of
+ * four is not a term: writing its SGPA as final made the transcript official
+ * while the rest of the semester was still being assessed.
+ */
+export function isTermFinal(
+  enrolledOfferingIds: string[],
+  lockedRows: { offeringId: string; isComplete: boolean }[]
+): boolean {
+  if (enrolledOfferingIds.length === 0) return false;
+  const locked = new Map(lockedRows.map((r) => [r.offeringId, r.isComplete]));
+  return enrolledOfferingIds.every((id) => locked.get(id) === true);
+}
+
 /** "Fall 2026" -> 2026.5, "Spring 2027" -> 2027.0 — good enough to order terms. */
 function semesterOrder(name: string): number {
   const year = Number((name.match(/(\d{4})/) || [])[1] || 0);

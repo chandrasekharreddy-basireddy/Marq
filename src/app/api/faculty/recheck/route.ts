@@ -113,13 +113,27 @@ export async function POST(req: NextRequest) {
 
   // The snapshot is what the transcript reads. If a recheck moved a score, the
   // locked result must be refreshed or the two disagree forever.
-  const ticketOfferingId = (
-    ticket.marks as unknown as Array<{
-      assessments?: { course_offerings?: Array<{ id: string }> };
-    }>
-  )?.[0]?.assessments?.course_offerings?.[0]?.id;
-  if (parsed.data.status === "resolved_updated" && ticketOfferingId) {
-    await supabase.from("course_results").delete().eq("offering_id", ticketOfferingId);
+  //
+  // `marks!inner` is a to-one embed, so the row is an object, not an array. The
+  // old `ticket.marks?.[0]` read was always undefined and the delete never ran.
+  if (parsed.data.status === "resolved_updated") {
+    const { data: affected } = await supabase
+      .from("course_results")
+      .select("student_id")
+      .eq("offering_id", offeringRef.id);
+
+    await supabase.from("course_results").delete().eq("offering_id", offeringRef.id);
+
+    // The term is no longer final either: a locked SGPA that no longer matches
+    // its marks is exactly the disagreement the snapshot exists to prevent.
+    const affectedStudents = Array.from(new Set((affected ?? []).map((r) => r.student_id as string)));
+    if (affectedStudents.length > 0) {
+      await supabase
+        .from("semester_results")
+        .update({ sgpa: null, is_complete: false, computed_at: new Date().toISOString() })
+        .in("student_id", affectedStudents)
+        .eq("semester", offeringRef.semester.trim());
+    }
   }
 
   // Timeline entry + a notification the student will actually see.

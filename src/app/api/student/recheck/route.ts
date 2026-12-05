@@ -41,36 +41,48 @@ export async function POST(req: NextRequest) {
 
   const supabase = getSupabaseAdmin();
 
+  // Resolve the student before any per-student limit runs. The email fallback
+  // used to sit after the cap, so a student row not yet linked to a user
+  // skipped the check entirely and could open unlimited tickets.
   let { data: student } = await supabase
     .from("students")
     .select("id")
     .eq("user_id", user.id)
     .maybeSingle();
 
-  // One open ticket per mark, and no flood: a student cannot fill a faculty
-  // queue with the same complaint twenty times.
-  if (student) {
-    const { data: open } = await supabase
-      .from("recheck_tickets")
-      .select("id, status")
-      .eq("student_id", student.id)
-      .in("status", ["open", "under_review"])
-      .limit(20);
-    if ((open ?? []).length >= 3) {
-      return NextResponse.json(
-        { error: "You already have three rechecks open. Wait for those to be reviewed." },
-        { status: 409 }
-      );
-    }
-  }
-
   if (!student) {
-    const byEmail = await supabase.from("students").select("id").eq("email", user.email).maybeSingle();
+    const byEmail = await supabase
+      .from("students")
+      .select("id")
+      .eq("email", user.email.toLowerCase())
+      .maybeSingle();
     student = byEmail.data;
   }
 
   if (!student) {
     return NextResponse.json({ error: "Student profile not linked." }, { status: 404 });
+  }
+
+  // One open ticket per mark, and no flood: a student cannot fill a faculty
+  // queue with the same complaint twenty times.
+  const { data: open } = await supabase
+    .from("recheck_tickets")
+    .select("id, mark_id, status")
+    .eq("student_id", student.id)
+    .in("status", ["open", "under_review"])
+    .limit(20);
+
+  if ((open ?? []).some((t) => t.mark_id === parsed.data.markId)) {
+    return NextResponse.json(
+      { error: "You already have an open recheck for this mark." },
+      { status: 409 }
+    );
+  }
+  if ((open ?? []).length >= 3) {
+    return NextResponse.json(
+      { error: "You already have three rechecks open. Wait for those to be reviewed." },
+      { status: 409 }
+    );
   }
 
   // SECURITY (IDOR + Draft Prevention): Verify mark belongs to THIS student AND is published

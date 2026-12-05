@@ -58,6 +58,8 @@ export interface CourseResult {
   pct: number | null;
   /** % earned on the work that has actually been graded. */
   completedPct: number | null;
+  /** How much of the course the marks so far actually cover (15, 40, 100). */
+  assessedWeightPct: number;
   grade: string | null;
   gradePoints: number | null;
   completedWeight: number;
@@ -181,6 +183,7 @@ export function computeCourseResult(course: ResultCourse): CourseResult {
       sectionLabel: course.sectionLabel,
       pct: grouped.pct,
       completedPct: grouped.pct,
+      assessedWeightPct: grouped.assessedWeightPct,
       grade,
       gradePoints: grouped.isComplete && typeof points === "number" ? points : null,
       totalWeight: 100,
@@ -247,6 +250,9 @@ export function computeCourseResult(course: ResultCourse): CourseResult {
     courseCode: course.courseCode,
     courseTitle: course.courseTitle,
     credits: course.credits,
+    // Flat courses carry weight on the marks themselves; the share assessed is
+    // the weight of the work that has been graded so far.
+    assessedWeightPct: round2(totalWeight),
     courseType: course.courseType,
     semester: course.semester,
     sectionLabel: course.sectionLabel,

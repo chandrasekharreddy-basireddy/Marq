@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
 import { getSessionUser } from "@/lib/auth/session";
 import { getSupabaseAdmin, isDemoMode } from "@/lib/db/supabase";
+import { loadStudentCourses } from "@/lib/academics/studentData";
+import { computeCourseResult } from "@/lib/academics/results";
 import { DEMO_MARKS, DEMO_RECHECKS, DEMO_USERS } from "@/lib/demo/mockData";
 
 export const dynamic = "force-dynamic";
@@ -165,8 +167,32 @@ export async function GET() {
     };
   });
 
+  // The course summary comes from the same engine the transcript uses, so the
+  // dashboard and the PDF can never disagree about a percentage.
+  let courses: Array<Record<string, unknown>> = [];
+  try {
+    const resultCourses = await loadStudentCourses(supabase, student.id);
+    courses = resultCourses.map((course) => {
+      const result = computeCourseResult(course);
+      return {
+        offeringId: course.offeringId,
+        courseCode: course.courseCode,
+        courseTitle: course.courseTitle,
+        credits: course.credits,
+        semester: course.semester,
+        sectionLabel: course.sectionLabel,
+        pct: result.pct,
+        assessedWeightPct: result.assessedWeightPct,
+        grade: result.grade,
+        isComplete: result.isComplete,
+      };
+    });
+  } catch {
+    courses = [];
+  }
+
   return NextResponse.json(
-    { student, marks: enriched, rechecks: mappedRechecks },
+    { student, marks: enriched, courses, rechecks: mappedRechecks },
     { headers: { "Cache-Control": "no-store, private" } }
   );
 }

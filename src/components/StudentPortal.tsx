@@ -46,6 +46,17 @@ export function StudentPortal({ demoMode, userId }: StudentPortalProps) {
   const [claimSaving, setClaimSaving] = useState(false);
   const [claimError, setClaimError] = useState<string | null>(null);
   const [marks, setMarks] = useState<DemoAssessmentMark[]>([]);
+  const [courses, setCourses] = useState<
+    Array<{
+      offeringId: string;
+      courseCode: string;
+      courseTitle: string;
+      pct: number | null;
+      assessedWeightPct: number;
+      grade: string | null;
+      isComplete: boolean;
+    }>
+  >([]);
   const [rechecks, setRechecks] = useState<DemoRecheckTicket[]>([]);
   const [offlineBanner, setOfflineBanner] = useState<string | null>(null);
   const [selectedMark, setSelectedMark] = useState<DemoAssessmentMark | null>(null);
@@ -150,6 +161,7 @@ export function StudentPortal({ demoMode, userId }: StudentPortalProps) {
           setProfileState("missing");
         }
         setMarks(normalized);
+        setCourses(data.courses || []);
         setRechecks(data.rechecks || []);
         setOfflineBanner(null);
         await saveOfflineMarks(userId, { marks: normalized, rechecks: data.rechecks || [] });
@@ -518,6 +530,33 @@ export function StudentPortal({ demoMode, userId }: StudentPortalProps) {
               </span>
             </div>
             <div className="mt-3 space-y-2.5">
+              {courses.length > 0 && (
+                <div className="mb-4 grid gap-2 sm:grid-cols-2">
+                  {courses.map((c) => (
+                    <div key={c.offeringId} className="rounded-xl border border-line bg-paper p-3.5">
+                      <div className="flex items-baseline justify-between gap-2">
+                        <span className="font-mono text-[11px] font-bold text-crimson">{c.courseCode}</span>
+                        <span className="font-mono text-lg font-bold text-ink">
+                          {c.pct == null ? "—" : `${c.pct}%`}
+                        </span>
+                      </div>
+                      <p className="mt-0.5 truncate text-xs text-ink-muted">{c.courseTitle}</p>
+                      <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-cream">
+                        <div
+                          className="h-full rounded-full bg-academic"
+                          style={{ width: `${Math.min(100, c.assessedWeightPct)}%` }}
+                        />
+                      </div>
+                      <p className="mt-1 text-[11px] text-ink-muted">
+                        {c.isComplete
+                          ? `Complete · grade ${c.grade ?? "—"}`
+                          : `${c.assessedWeightPct}% of the course assessed so far`}
+                      </p>
+                    </div>
+                  ))}
+                </div>
+              )}
+
               {marks.map((m) => {
                 const stats = demoMode
                   ? computeAnonymousClassStats(DEMO_CLASS_DISTRIBUTIONS[m.assessmentId] || [], m.score)

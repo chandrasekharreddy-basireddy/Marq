@@ -10,7 +10,14 @@ const signupSchema = z.object({
   email: z.string().min(5).max(254),
   fullName: z.string().trim().min(2).max(120),
   password: z.string().min(10).max(128),
-  prn: z.string().trim().max(40).optional(),
+  // Required for students, optional for staff: faculty and administrators have
+  // no PRN, but a student without one can never be linked to their marks.
+  prn: z
+    .string()
+    .trim()
+    .max(60)
+    .regex(/^[A-Za-z0-9][A-Za-z0-9/_.-]{2,59}$/, "That does not look like a PRN or provisional number.")
+    .optional(),
   provisionalNo: z.string().trim().max(40).optional(),
   applicationNo: z.string().trim().max(40).optional(),
 });
@@ -112,6 +119,15 @@ export async function POST(req: NextRequest) {
       });
     }
     assignedSchool = code;
+  }
+
+  // A student must supply the identifier their marks arrive under. Staff have no
+  // PRN, and the first account on an empty install is the administrator.
+  if (!staffEntry && !isFirstUser && !parsed.data.prn) {
+    return NextResponse.json(
+      { error: "Your PRN is required. It is printed on your ID card and is how your marks are matched." },
+      { status: 400 }
+    );
   }
   const passwordHash = await hashPassword(parsed.data.password);
 

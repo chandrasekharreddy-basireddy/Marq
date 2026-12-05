@@ -483,8 +483,8 @@ export function AuthGate({ onAuthenticated }: AuthGateProps) {
 
               <div className="mb-3">
                 <label className="auth-label" htmlFor="signup-prn">
-                  PRN or provisional number{" "}
-                  <span className="font-normal normal-case text-ink-muted">(optional for staff)</span>
+                  PRN or provisional number <span className="text-crimson">*</span>
+                  <span className="ml-1 font-normal normal-case text-ink-muted">(staff may leave this blank)</span>
                 </label>
                 <input
                   id="signup-prn"
@@ -493,7 +493,13 @@ export function AuthGate({ onAuthenticated }: AuthGateProps) {
                   onChange={(e) => setPrn(e.target.value)}
                   className="auth-input mono"
                   placeholder="2025SCDS0042"
+                  required
+                  autoComplete="off"
+                  spellCheck={false}
                 />
+                <p className="mt-1 text-[11px] text-ink-muted">
+                  Your marks are matched to this number. Use the PRN or provisional number on your ID card.
+                </p>
               </div>
 
               <div className="mb-4">

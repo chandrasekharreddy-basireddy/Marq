@@ -46,7 +46,13 @@ export async function GET(req: NextRequest, ctx: Ctx) {
     `${offering.semester} | ${offering.sectionLabel}`,
   ];
   const columnHeader = ["PRN", "Name", "Email", "Section"];
-  const rows = roster.map((s) => [s.prn ?? "", s.fullName, s.email ?? "", s.section ?? offering.sectionLabel]);
+  // A name beginning with "=" is a spreadsheet formula, not a name.
+  const rows = roster.map((s) => [
+    sanitiseCell(s.prn ?? ""),
+    sanitiseCell(s.fullName),
+    sanitiseCell(s.email ?? ""),
+    sanitiseCell(s.section ?? offering.sectionLabel),
+  ]);
 
   const sheet = XLSX.utils.aoa_to_sheet([header, [], columnHeader, ...rows]);
   sheet["!cols"] = [{ wch: 16 }, { wch: 28 }, { wch: 38 }, { wch: 14 }];

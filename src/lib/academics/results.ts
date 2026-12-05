@@ -401,7 +401,10 @@ export function computeDegreeAudit(courses: ResultCourse[]): DegreeAudit {
 
   return {
     cgpa,
-    totalCreditsEarned: round2(complete.reduce((s, r) => s + r.credits, 0)),
+    // A failed course earns no credit, however complete it is.
+    totalCreditsEarned: round2(
+      complete.filter((r) => r.gradePoints !== null && r.gradePoints > 0).reduce((s, r) => s + r.credits, 0)
+    ),
     totalCreditsInProgress: round2(results.filter((r) => !r.isComplete).reduce((s, r) => s + r.credits, 0)),
     targetCredits: Object.values(DEGREE_REQUIREMENTS).reduce((s, b) => s + b.required, 0),
     buckets,

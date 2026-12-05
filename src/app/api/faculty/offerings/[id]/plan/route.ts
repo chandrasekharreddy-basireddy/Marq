@@ -42,7 +42,8 @@ export async function POST(req: NextRequest, ctx: Ctx) {
 
   const user = await getSessionUser();
   if (!user) return NextResponse.json({ error: "Authentication required." }, { status: 401 });
-  if (!["faculty", "ta", "admin", "exam_cell"].includes(user.role)) {
+  // A teaching assistant marks work; they do not decide what it is worth.
+  if (!["faculty", "admin", "exam_cell"].includes(user.role)) {
     return NextResponse.json({ error: "Faculty access required." }, { status: 403 });
   }
 

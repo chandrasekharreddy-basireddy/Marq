@@ -63,7 +63,7 @@ export async function loadStudentCourses(
   const { data, error } = await supabase
     .from("marks")
     .select(
-      "score, attendance_status, assessments!inner(id, title, max_marks, weightage_pct, status, course_offerings!inner(id, semester, section_label, courses!inner(code, title, credits, course_type, school_code)))"
+      "score, attendance_status, assessments!inner(id, title, max_marks, weightage_pct, status, group_id, assessment_groups(name, weight_pct, best_of_n), course_offerings!inner(id, semester, section_label, courses!inner(code, title, credits, course_type, school_code)))"
     )
     .eq("student_id", studentId);
 
@@ -78,6 +78,8 @@ export async function loadStudentCourses(
         id: string;
         title: string;
         status: string;
+        group_id?: string | null;
+        assessment_groups?: { name?: string; weight_pct?: number; best_of_n?: number | null } | null;
         max_marks: number;
         weightage_pct: number;
         course_offerings: {
@@ -102,6 +104,12 @@ export async function loadStudentCourses(
       // course cannot be called complete while marks are still outstanding.
       score: published && row.score !== null ? Number(row.score) : null,
       attendanceStatus: published ? row.attendance_status : "pending",
+      groupId: row.assessments.group_id ?? null,
+      groupName: (row.assessments as { assessment_groups?: { name?: string } | null }).assessment_groups?.name ?? null,
+      groupWeightPct:
+        Number((row.assessments as { assessment_groups?: { weight_pct?: number } | null }).assessment_groups?.weight_pct ?? 0) || null,
+      groupBestOf:
+        (row.assessments as { assessment_groups?: { best_of_n?: number | null } | null }).assessment_groups?.best_of_n ?? null,
     };
 
     if (existing) {

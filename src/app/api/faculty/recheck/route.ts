@@ -105,6 +105,17 @@ export async function POST(req: NextRequest) {
     })
     .eq("id", ticket.id);
 
+  // The snapshot is what the transcript reads. If a recheck moved a score, the
+  // locked result must be refreshed or the two disagree forever.
+  const ticketOfferingId = (
+    ticket.marks as unknown as Array<{
+      assessments?: { course_offerings?: Array<{ id: string }> };
+    }>
+  )?.[0]?.assessments?.course_offerings?.[0]?.id;
+  if (parsed.data.status === "resolved_updated" && ticketOfferingId) {
+    await supabase.from("course_results").delete().eq("offering_id", ticketOfferingId);
+  }
+
   // Timeline entry + a notification the student will actually see.
   await supabase.from("recheck_events").insert({
     ticket_id: ticket.id,

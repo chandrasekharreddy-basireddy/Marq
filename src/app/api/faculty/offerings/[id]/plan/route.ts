@@ -56,10 +56,12 @@ export async function POST(req: NextRequest, ctx: Ctx) {
   const parsed = schema.safeParse(body);
   if (!parsed.success) return NextResponse.json({ error: "A plan with groups and weights is required." }, { status: 400 });
 
+  // Marks arrive through the term — quizzes now, mid-terms later — so a plan may
+  // be partial. It may never exceed 100, and the final publish needs it at 100.
   const total = parsed.data.groups.reduce((sum, g) => sum + g.weightPct, 0);
-  if (Math.abs(total - 100) > 0.01) {
+  if (total > 100.01) {
     return NextResponse.json(
-      { error: `The groups add up to ${total}%. They must total exactly 100%.` },
+      { error: `The groups add up to ${total}%, which is over 100%.` },
       { status: 400 }
     );
   }
@@ -153,7 +155,12 @@ export async function POST(req: NextRequest, ctx: Ctx) {
     }
   }
 
-  return NextResponse.json({ ok: true, groups: parsed.data.groups.length, total });
+  return NextResponse.json({
+    ok: true,
+    groups: parsed.data.groups.length,
+    total,
+    complete: Math.abs(total - 100) < 0.01,
+  });
 }
 
 /** The plan as it stands, so the gate can open pre-filled. */

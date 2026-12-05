@@ -104,7 +104,12 @@ function weightOf(mark: ResultMark, allZeroWeights: boolean): number {
  * number carries the group's percentage of the course. Groups total 100, so the
  * course percentage is out of 100 by construction.
  */
-function computeGroupedResult(course: ResultCourse): { pct: number | null; isComplete: boolean; hasWithheld: boolean } {
+function computeGroupedResult(course: ResultCourse): {
+  pct: number | null;
+  assessedWeightPct: number;
+  isComplete: boolean;
+  hasWithheld: boolean;
+} {
   const groups = new Map<string, ResultMark[]>();
   for (const mark of course.marks) {
     if (!mark.groupId) continue;
@@ -112,7 +117,7 @@ function computeGroupedResult(course: ResultCourse): { pct: number | null; isCom
     list.push(mark);
     groups.set(mark.groupId, list);
   }
-  if (groups.size === 0) return { pct: null, isComplete: false, hasWithheld: false };
+  if (groups.size === 0) return { pct: null, assessedWeightPct: 0, isComplete: false, hasWithheld: false };
 
   let weighted = 0;
   let totalWeight = 0;
@@ -148,7 +153,14 @@ function computeGroupedResult(course: ResultCourse): { pct: number | null; isCom
   }
 
   const pct = totalWeight > 0 ? round2((weighted / totalWeight) * 100) : null;
-  return { pct, isComplete: complete && !hasWithheld && totalWeight > 0, hasWithheld };
+  return {
+    pct,
+    // How much of the course has been assessed so far: 15% after the quizzes,
+    // 40% after the mid-term. The student dashboard shows this beside the score.
+    assessedWeightPct: round2(totalWeight),
+    isComplete: complete && !hasWithheld && totalWeight >= 99.99,
+    hasWithheld,
+  };
 }
 
 export function computeCourseResult(course: ResultCourse): CourseResult {

@@ -48,7 +48,9 @@ export function PlanGate({ offeringId, columns, onSaved }: PlanGateProps) {
   }, [columns]);
 
   const total = useMemo(() => groups.reduce((sum, g) => sum + (Number(g.weightPct) || 0), 0), [groups]);
-  const balanced = Math.abs(total - 100) < 0.01;
+  // A plan grows through the term; it only has to be complete before the end.
+  const over = total > 100.01;
+  const complete = Math.abs(total - 100) < 0.01;
 
   const assign = (title: string, groupIndex: number) => {
     setGroups((prev) =>
@@ -98,16 +100,16 @@ export function PlanGate({ offeringId, columns, onSaved }: PlanGateProps) {
         <div>
           <h3 className="font-serif text-lg font-semibold">Confirm the assessment plan</h3>
           <p className="mt-1 text-xs text-ink-muted">
-            What is each column worth? The groups must total 100% before marks can be committed.
+            Marks arrive through the term. Save the groups you know now; the plan must total 100% before the final publish.
           </p>
         </div>
         <div className="flex items-center gap-3">
           <span
             className={`rounded-md px-3 py-1 font-mono text-xs font-semibold ${
-              balanced ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300" : "bg-crimson/10 text-crimson"
+              over ? "bg-crimson/10 text-crimson" : complete ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300" : "bg-gold/20 text-ink"
             }`}
           >
-            {total}% / 100%
+            {total}% of 100%
           </span>
           <button
             onClick={() => setOpen((v) => !v)}
@@ -195,10 +197,10 @@ export function PlanGate({ offeringId, columns, onSaved }: PlanGateProps) {
             </button>
             <button
               onClick={save}
-              disabled={saving || !balanced}
+              disabled={saving || over || total === 0}
               className="rounded-md bg-ink px-4 py-1.5 text-xs font-semibold text-white disabled:opacity-40"
             >
-              {saving ? "Saving…" : balanced ? "Save plan" : "Weights must total 100%"}
+              {saving ? "Saving…" : over ? "Over 100% — fix the weights" : complete ? "Save plan" : "Save partial plan"}
             </button>
             {message && <span className="text-xs text-ink-muted">{message}</span>}
           </div>

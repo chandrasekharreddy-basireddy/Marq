@@ -70,7 +70,7 @@ export async function POST(req: NextRequest) {
     .from("users")
     .update({ email_verified: true, last_login_at: new Date().toISOString(), updated_at: new Date().toISOString() })
     .eq("email", email)
-    .select("id, email, full_name, role, school_code, is_active")
+    .select("id, email, full_name, role, school_code, is_active, pending_prn")
     .single();
 
   if (userErr || !user) {
@@ -87,12 +87,13 @@ export async function POST(req: NextRequest) {
         userId: user.id,
         email: user.email,
         fullName: user.full_name,
-        prn: null,
+        prn: (user as { pending_prn?: string | null }).pending_prn ?? null,
         schoolCode: user.school_code,
       });
     } catch {
       // Never block sign-in on this; the portal offers a claim flow instead.
     }
+    await supabase.from("users").update({ pending_prn: null }).eq("id", user.id);
   }
 
   const res = NextResponse.json({

@@ -212,7 +212,7 @@ export async function POST(req: NextRequest) {
   const supabase = getSupabaseAdmin();
   const { data: offering } = await supabase
     .from("course_offerings")
-    .select("id, faculty_user_id, semester, section_label")
+    .select("id, faculty_user_id, semester, section_label, section_kind, courses!inner(school_code)")
     .eq("id", offeringId)
     .maybeSingle();
 
@@ -324,6 +324,8 @@ export async function POST(req: NextRequest) {
 
   let matchedRows = 0;
   let unmatchedRows = 0;
+  let provisionalRows = 0;
+  const createdStudentIds: string[] = [];
   let skippedOutOfRange = 0;
   const nowIso = new Date().toISOString();
   // De-duplicate by (assessment, student) before writing: Postgres rejects a single
@@ -339,7 +341,61 @@ export async function POST(req: NextRequest) {
       null;
 
     if (!studentId) {
-      unmatchedRows++;
+      // A student who has not registered yet still has marks. Create a placeholder
+      // record keyed by PRN, enrol it, and let signup link it later — otherwise the
+      // whole row is silently dropped and the mark never reaches the student.
+      const prn = (row.prn ?? row.provisionalNo ?? "").trim().toUpperCase();
+      if (!prn) {
+        unmatchedRows++;
+        continue;
+      }
+      const { data: created, error: createErr } = await supabase
+        .from("students")
+        .insert({
+          prn,
+          full_name: row.fullName ?? prn,
+          email: row.email ?? null,
+          school_code: (offering as unknown as { courses?: { school_code?: string } }).courses?.school_code ?? null,
+          theory_section: offering.section_kind === "theory" ? row.section : null,
+          lab_section: offering.section_kind === "lab" ? row.section : null,
+          batch_year: new Date().getFullYear() + 4,
+        })
+        .select("id")
+        .single();
+
+      if (createErr || !created) {
+        unmatchedRows++;
+        continue;
+      }
+
+      await supabase
+        .from("enrollments")
+        .insert({ student_id: created.id, offering_id: offeringId })
+        .select("id");
+
+      provisionalRows++;
+      matchedRows++;
+      createdStudentIds.push(created.id);
+      // Fall through and write this row's marks against the new record.
+      for (const cell of row.scores) {
+        if (cell.attendanceStatus === "pending" && cell.score === null) continue;
+        const assess = assessmentMap.get(cell.assessmentTitle);
+        if (!assess) continue;
+        const key = `${assess.id}:${created.id}`;
+        if (pendingMarks.has(key)) continue;
+        const max = Number(assess.maxMarks) || 100;
+        if (cell.score !== null && cell.score > max) {
+          skippedOutOfRange++;
+          continue;
+        }
+        pendingMarks.set(key, {
+          assessment_id: assess.id,
+          student_id: created.id,
+          score: cell.score,
+          attendance_status: cell.attendanceStatus,
+          updated_at: nowIso,
+        } as PendingMarkRow);
+      }
       continue;
     }
     matchedRows++;
@@ -397,6 +453,7 @@ export async function POST(req: NextRequest) {
     filename: file.name.slice(0, 120),
     matchedRows,
     unmatchedRows,
+    provisionalRows,
     updatedCells,
     skippedOutOfRange,
   });

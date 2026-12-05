@@ -645,9 +645,24 @@ export function FacultyPortal({ demoMode, isTa = false, role = "faculty" }: Facu
       {selectedOffering && (
         <PlanGate
           offeringId={selectedOffering}
-          columns={drafts
-            .filter((d, i, arr) => arr.findIndex((x) => x.assessmentTitle === d.assessmentTitle) === i)
-            .map((d) => ({ title: d.assessmentTitle, maxMarks: d.maxMarks }))}
+          columns={(() => {
+            // Before the first commit there are no assessments, only the parsed
+            // file — so the gate reads the columns from the preview, not the
+            // drafts. Otherwise it never appears on a fresh course.
+            const fromPreview = (preview?.rows ?? []).flatMap((r) => r.scores ?? []);
+            const source =
+              fromPreview.length > 0
+                ? fromPreview
+                : drafts.map((d) => ({ assessmentTitle: d.assessmentTitle, maxMarks: d.maxMarks }));
+            const seen = new Set<string>();
+            return source
+              .filter((c) => {
+                if (seen.has(c.assessmentTitle)) return false;
+                seen.add(c.assessmentTitle);
+                return true;
+              })
+              .map((c) => ({ title: c.assessmentTitle, maxMarks: c.maxMarks }));
+          })()}
         />
       )}
 

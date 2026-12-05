@@ -125,6 +125,7 @@ export async function POST(req: NextRequest) {
         password_hash: passwordHash,
         role: assignedRole,
         school_code: assignedSchool,
+        pending_prn: parsed.data.prn?.trim().toUpperCase() || null,
         updated_at: new Date().toISOString(),
       })
       .eq("id", existingUser.id);
@@ -141,6 +142,7 @@ export async function POST(req: NextRequest) {
         password_hash: passwordHash,
         role: assignedRole,
         school_code: assignedSchool,
+        pending_prn: parsed.data.prn?.trim().toUpperCase() || null,
         email_verified: false,
       })
       .select("id")

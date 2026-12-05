@@ -561,12 +561,34 @@ export function StudentPortal({ demoMode, userId }: StudentPortalProps) {
                 </div>
               )}
 
+              <p className="sr-only" role="status" aria-live="polite">
+                {marks.length} {marks.length === 1 ? "mark" : "marks"} shown.
+              </p>
+
               {marks.map((m) => {
                 const stats = demoMode
                   ? computeAnonymousClassStats(DEMO_CLASS_DISTRIBUTIONS[m.assessmentId] || [], m.score)
                   : classStats[m.assessmentId] ?? null;
                 return (
-                  <div key={m.markId} className="rounded-xl border border-line bg-paper p-3.5">
+                  <div
+                    key={m.markId}
+                    tabIndex={0}
+                    role="group"
+                    aria-label={[
+                      m.courseCode,
+                      m.assessmentTitle,
+                      m.attendanceStatus === "absent"
+                        ? "absent"
+                        : m.score === null
+                          ? "not marked"
+                          : `${m.score} out of ${m.maxMarks}`,
+                      m.groupName ? `${m.groupName}, worth ${m.groupWeightPct ?? 0} percent` : null,
+                      m.counted === false ? "not counted" : null,
+                    ]
+                      .filter(Boolean)
+                      .join(", ")}
+                    className="rounded-xl border border-line bg-paper p-3.5 focus:outline-none focus-visible:ring-2 focus-visible:ring-academic"
+                  >
                     <div className="flex items-start justify-between gap-3">
                       <div>
                         <span className="font-mono text-[11px] font-bold text-crimson">

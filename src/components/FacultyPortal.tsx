@@ -547,13 +547,21 @@ export function FacultyPortal({ demoMode, isTa = false, role = "faculty" }: Facu
         <div className="divide-y divide-line">
           {drafts.map((item) => (
             <div key={item.markId} className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 text-sm">
-              <div>
-                <span className="font-mono text-xs font-semibold text-crimson">{item.courseCode}</span>
-                <span className="mx-2 text-line">|</span>
-                <span className="font-medium text-ink">{item.assessmentTitle}</span>
-                <span className="ml-2 font-mono text-xs text-ink-muted">
-                  ({item.score ?? item.attendanceStatus.toUpperCase()} / {item.maxMarks})
-                </span>
+              <div className="min-w-0">
+                {/* Whose mark is this? Without the name and PRN a faculty member
+                    is editing a score they cannot identify. */}
+                <p className="truncate text-sm font-semibold text-ink">
+                  {item.studentName || "Unknown student"}
+                  {item.prn ? <span className="ml-2 font-mono text-xs font-normal text-ink-muted">{item.prn}</span> : null}
+                </p>
+                <div className="mt-0.5">
+                  <span className="font-mono text-xs font-semibold text-crimson">{item.courseCode}</span>
+                  <span className="mx-2 text-line">|</span>
+                  <span className="text-xs font-medium text-ink">{item.assessmentTitle}</span>
+                  <span className="ml-2 font-mono text-xs text-ink-muted">
+                    ({item.score ?? item.attendanceStatus.toUpperCase()} / {item.maxMarks})
+                  </span>
+                </div>
               </div>
 
               {editingMarkId === item.markId ? (

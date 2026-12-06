@@ -1,17 +1,24 @@
 # Marq remediation state
 
-Last updated: 2026-12-06, commit `30586e7` — queue closed, tree verified green.
+Last updated: 2026-12-06, commit `f314638` — queue re-opened by audit: H-46 … H-48 fixed, tree verified green.
 
-**Queue status: closed.** All 41 findings (C-01 … C-10, H-01 … H-45) are ticked
-and nothing unchecked remains. The 2026-12-06 run verified `330b017` without
+**Queue status: open again, and closed again.** The 41 handoff findings (C-01 … C-10,
+H-01 … H-45) are all ticked. The 2026-12-06 run verified `330b017` without
 changing code: `tsc --noEmit` clean, 86/86 tests pass, `next build` clean. A
 second run the same day re-verified `5d5f6a5` with the same three results and
 corrected one false line in this file (see "Known, not yet scheduled" — it
 called `creditAudit.ts` unimported; `tests/v3-features.test.ts` imports it). No new
 defect turned up while re-reading the code, so none was invented to keep the loop
 running. A third run re-verified `30586e7` (the docs-only commit after `5d5f6a5`)
-with the same three results — `tsc --noEmit` clean, 86/86 tests pass, `next build`
-clean — found nothing unchecked, changed no code, and pushed only this note. What
+with the same three results and pushed only a note.
+
+A fourth run went back over the routes no finding had touched yet — the recheck
+resolution, the notification bell, the push fan-out — and found three defects,
+now H-46 … H-48 and fixed in `f314638`. The lesson worth keeping: the three
+earlier runs read the code that findings had already named, which is why they
+found nothing. Reading a route that had never been named found three. Three
+passes are not evidence that a codebase is clean. `tsc --noEmit` clean, 94/94
+tests pass (8 new), `next build` clean. What
 is left in the repo is the feature backlog in `FIXES_V15.md` →
 "Still open" (grade curves read by the results engine, per-department assessment
 templates, academic years and departments, staff MFA and idle timeout, a
@@ -105,6 +112,9 @@ for the evidence on each. Known ones:
 - [x] **H-43** a staff member's school never reached their account — `514daf5`. `POST /api/admin/staff` wrote `assigned_role` and `school_code` to `staff_allowlist` and then updated `users.role` alone, but the session reads **both** from `users` (`getSessionUser` → `users.school_code`). Signup writes both rows; this route did not, so the two disagreed for the rest of the account's life. A Dean moved from one school to another kept the school they signed up with — and `resolveOfferingAccess` scopes a Dean by that stale code, so they still opened the old school's marks, analytics and export. A Dean given their first school here stayed on `school_code = NULL`, where the Dean branch fails closed (H-41): their recheck queue was empty (H-36) and every scoped route refused them. The account patch now carries the same school, only when the request states one — a role change alone must not wipe a school — and a failed patch returns 500 instead of `ok`, because an allowlist row that disagrees with the account is the defect, not the fix.
 - [x] **H-44** one assessment could sit in two plan groups — `514daf5`. `POST /faculty/offerings/[id]/plan` writes a plan by title: it reads the offering's existing assessments with `.in("title", titles)` and moves each match into its group. Two groups naming the same assessment therefore updated the same row twice, the later group won, and the earlier one was saved with no assessments at all. Its weight then never reached `totalWeight` in `computeGroupedResult`, so the course could never satisfy the 100% rule, earned `gradePoints: null`, stayed out of the SGPA for good — and the student's dashboard showed a group with nothing left to grade. `duplicateAssessmentTitles()` in `planTitles.ts` compares titles the way the database does (trimmed, case-folded, whitespace collapsed) across the whole plan, and the route refuses the save with a 400 naming the title. Pinned in `tests/plan-and-item-analysis.test.ts`.
 - [x] **H-45** the analytics pass rate ignored every absent student — `514daf5`. The per-assessment block in `GET /faculty/offerings/[id]/analytics` counted absences in `graded` but computed `passRatePct` over the submitted scores only, so a class of 60 with 30 absent on a quiz reported a 100% pass rate for the 30 who sat it, and a fully absent assessment reported `null` rather than 0. `notGraded` was `roster.length - graded`, which went negative whenever a mark outlived its enrolment. The arithmetic now lives in `computeItemAnalysis()` (`itemAnalysis.ts`): an absence is a zero — graded, in the pass-rate denominator, and out of the distribution, which still describes the marks actually submitted — an exemption is in neither, and `notGraded` is floored at 0. Pinned in `tests/plan-and-item-analysis.test.ts`.
+- [x] **H-46** a recheck could be resolved twice, and resolved even when the mark write failed — `f314638`. `POST /api/faculty/recheck` never read the ticket's `status` and never checked the result of its `marks` update. Two consequences. A ticket that was already resolved could be resolved again: the second pass wrote the first pass's score into `previous_score` (the timeline then claims a mark moved 8 → 9 when it started at 6), deleted the offering's locked `course_results` a second time and emailed the student again. And when the mark write itself failed — `trg_mark_enrolment` refuses a mark whose enrolment has since gone, `trg_marks_attribution` refuses a missing author — the route resolved the ticket anyway: it recorded `updated_score = 9`, told the student and emailed them that the mark was now 9, and destroyed the snapshot, while `marks.score` still held 6. The decision now lives in `planRecheckResolution()` (`recheckResolution.ts`): a closed ticket (`resolved_updated` / `resolved_unchanged` / `rejected`) is a `409`, `resolved_updated` without a score or outside `0 … max_marks` is a `400`, and only that status rewrites the mark. The route checks the mark write and returns `500` with the ticket still open, and checks the ticket write too. Pinned in `tests/recheck-resolution.test.ts`.
+- [x] **H-47** the notification bell counted unread over the 50 rows it happened to return — `f314638`. `GET /api/notifications` fetched `.limit(50)` and counted `read_at` within that page, so a student with more than 50 unread saw `50` forever, and once the newest 50 were read the badge showed `0` while older unread rows still sat in the table. The count is now a separate `count: "exact", head: true` query scoped to the caller and `read_at IS NULL`, which is the shape the `(user_id, read_at, created_at DESC)` index was built for. Route-level, so no unit test — the database does the counting.
+- [x] **H-48** a cohort notification silently dropped push subscriptions and built an oversized filter — `f314638`. `notifyUsers()` read `push_subscriptions` and the active `users` with one unbounded `.in("user_id", userIds)`. A publish naming 400 students, each with a phone and a laptop, is more subscription rows than PostgREST returns in one response, and it truncates silently — the students past the cap simply never got a push, with nothing in the result to say so. The same filter put 400 UUIDs (about 15 KB) on the request line. Both reads are now chunked at 100 ids, and the push read pages each chunk with `fetchAllRows()` (H-40's helper) ordered by `id`. Push stays best-effort: a failed chunk is skipped, not thrown, so the in-app rows are unaffected. Route-level, so no unit test.
 
 ## Known, not yet scheduled
 

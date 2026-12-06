@@ -1,6 +1,6 @@
 # Marq remediation state
 
-Last updated: 2026-12-06, commit `083445b` — queue re-opened again by audit: H-49 and H-50 fixed, tree verified green.
+Last updated: 2026-12-06, commit `6b11e04` — queue re-opened by audit again: H-51, H-52 and H-53 fixed, tree verified green.
 
 **Queue status: open again, and closed again.** The 41 handoff findings (C-01 … C-10,
 H-01 … H-45) are all ticked. The 2026-12-06 run verified `330b017` without
@@ -31,6 +31,21 @@ finding had named — and found two more, now H-49 and H-50. H-49 was the third
 reopening of the same family: a value recorded in two places, written by two
 routes, in agreement only by luck. `tsc --noEmit` clean, 98/98 tests pass (4 new),
 `next build` clean.
+
+A sixth run took the routes still never named — password recovery, the
+roster-promote upload, and the staff-add handler that sits beside H-49's PATCH —
+and found three, now H-51 … H-53, fixed in `6b11e04`. Two are the same two-places
+family again: `POST /api/admin/offerings/[id]/faculty` could name an owner without
+moving `faculty_user_id`, and `POST /api/auth/reset-password` reported a password
+change the database had refused. `tsc --noEmit` clean, 108/108 tests pass (10 new),
+`next build` clean.
+
+The pattern is now unmistakable: every run that re-read code a finding had already
+named found nothing, and every run that opened a route nobody had audited found
+two or three. There are still unaudited handlers — `login`, `signup`,
+`verify-otp`, `forgot-password`, `resend-otp`, `logout-all`, `transcript/sign`,
+`push/subscribe`, `notifications`, `health` — and the next run should start there
+rather than in this file.
 
 One duplication is worth recording for whoever takes that backlog:
 `src/lib/academics/creditAudit.ts` holds a second `computeDegreeAudit`
@@ -124,6 +139,9 @@ for the evidence on each. Known ones:
 
 - [x] **H-49** an offering's owner was recorded in two places that disagreed — `083445b`. `course_offerings.faculty_user_id` is what every access check reads first; an `offering_faculty` row with role `owner` is what the admin screen renders and what `resolveOfferingAccess` also accepts. Three admin routes wrote one and not the other. `POST /api/admin/offerings` inserted the owner row with the error thrown away (`.then(() => undefined, () => undefined)`), so a failed insert left an offering whose staff list was empty while the instructor could still teach it; it now checks the insert and deletes the just-created offering rather than leave that state. `PATCH /api/admin/offerings/[id]` moved `faculty_user_id` to the new owner and left the previous owner's `owner` row in place — `resolveOfferingAccess` grants every right that row implies, so the old instructor kept marks, upload and publish access to a course they no longer teach; the route now reads the current owner, writes the column, then the new owner's row, then detaches the previous owner, and returns 500 rather than claim success if any of those writes fails. `DELETE /api/admin/offerings/[id]/faculty?userId=` removed the row but never touched `faculty_user_id`, so removing the owner emptied the staff list while their access survived; it now clears the column with the row (and 404s on an unknown offering, and reports a failed delete). The two decisions are `ownerToDetach()` / `removalClearsOwner()` in `src/lib/auth/offeringStaff.ts`, pinned by `tests/offering-staff.test.ts`.
 - [x] **H-50** the oversight screens counted enrolments from one truncated read — `083445b`. `/api/faculty/courses` built `enrolledCount` from a single `.in("offering_id", …)` read, `/api/admin/offerings` counted students and published assessments from two unfiltered whole-table reads, and `/api/admin/courses` counted offerings the same way. PostgREST caps a response at 1000 rows and truncates silently (H-40), and an oversight caller asks for the whole institution, so every offering past the cap reported 0 students and 0 published assessments — the very "undefined students" the C-09 mapper was written to remove. All four reads now go through `fetchAllRows()` ordered by `id`, and the offering ids are chunked at 100 per filter (H-48's rule: 400 UUIDs is a 15 KB request line). A failed count read now returns 500 instead of reporting zeros. Route-level, so no unit test beyond `tests/paged-reads.test.ts`, which already covers the helper.
+- [x] **H-51** a password reset reported a change the database had refused — `6b11e04`. `POST /api/auth/reset-password` read only `{ data: user }` from the `users` update and threw `error` away, then answered `{ ok: true, "Password updated…" }` whenever `user` was null — which is exactly what a failed write returns. The OTP had already been consumed by `verify_and_consume_otp`, so the caller was told their password had changed, could not log in with it, and had no code left to retry with. The RPC error was dropped the same way from the other side: a failed call returned `status: null`, so a database fault was reported to the user as "Invalid or expired reset code". Both steps now keep their error and answer for themselves (`interpretOtpStep`, `interpretPasswordWrite` in `src/lib/auth/passwordReset.ts`): a failed OTP check is a 500 that says so, a failed write is a 500 that tells the caller to request a fresh code, and only a saved password returns success. Hashing still happens after the code is accepted, so an invalid code costs no work. `tests/password-reset-owner-roster.test.ts` (3 tests).
+- [x] **H-52** `POST /api/admin/offerings/[id]/faculty` could name a second owner — `6b11e04`. The schema accepts `role: "owner"`, and the handler wrote only the `offering_faculty` row. The offering then had two owners of record: the old one still named in `course_offerings.faculty_user_id`, which every access check reads first, and the new one whose `owner` row the admin screen rendered as the owner while `resolveOfferingAccess` granted them co-teacher rights only. This is H-49 reopened by the one route H-49 did not reach — the PATCH that reassigns an owner moves both records, the POST that assigns one moved one. `ownerAssignment()` in `src/lib/auth/offeringStaff.ts` now decides the three things the route must do (which role to write, whether the column moves, which previous owner row to detach), and the handler moves the column first, writes the row, then removes the previous owner's row — the same order and the same failure messages as PATCH. `role: "co_instructor"` (the default) still touches nothing but the row. 4 tests.
+- [x] **H-53** roster-promote threw a bare 500 on a bad attachment — `6b11e04`. `POST /api/admin/roster-promote` called `XLSX.read` and `sheet_to_json` straight, with no try/catch and no check that the workbook had a sheet: a corrupt or half-downloaded `.xlsx` threw out of the handler, and a workbook with no sheets threw on `sheet_to_json(undefined)`, both surfacing as an unlabelled 500. The sibling roster route (`POST /api/admin/offerings/[id]/roster`) has always turned parser failures into a 400 with the reason. `readFirstSheetRows()` in `src/lib/parser/sheetParser.ts` now does the read for both shapes and throws a message the route returns as 400 ("Could not read the roster file…", "contains no sheets", "has no data rows"). The header-keyed rows it returns are what the route already consumed, so no behaviour changed for a valid file. 3 tests (a truncated ZIP is the corrupt-file fixture; an empty `book_new()` cannot be written to a buffer, so the no-sheets branch is covered by construction rather than by a test).
 
 ## Known, not yet scheduled
 

@@ -1,6 +1,24 @@
 # Marq remediation state
 
-Last updated: 2026-12-06, commit `514daf5`.
+Last updated: 2026-12-06, commit `330b017` — queue closed, tree verified green.
+
+**Queue status: closed.** All 41 findings (C-01 … C-10, H-01 … H-45) are ticked
+and nothing unchecked remains. The 2026-12-06 run verified `330b017` without
+changing code: `tsc --noEmit` clean, 86/86 tests pass, `next build` clean. No new
+defect turned up while re-reading the code, so none was invented to keep the loop
+running. What is left in the repo is the feature backlog in `FIXES_V15.md` →
+"Still open" (grade curves read by the results engine, per-department assessment
+templates, academic years and departments, staff MFA and idle timeout, a
+keyboard-navigable marks grid, CSP `unsafe-inline` → nonce, test coverage for API
+routes, the publish snapshot and PDFs). That is product work, not audit findings,
+and this loop does not pick it up.
+
+One duplication is worth recording for whoever takes that backlog:
+`src/lib/academics/creditAudit.ts` holds a second `computeDegreeAudit`
+(semester-shaped input) beside the live one in `results.ts` (course-shaped input,
+feeding `student/summary`, the transcript PDF and `ResultsPanel`). It is **not**
+dead code — `tests/v3-features.test.ts` imports it — so deleting it means moving
+that test onto `results.ts` first.
 
 Note: the handoff at `/scratch/input/Marq_Copilot_Remediation_Handoff_C07cedf.md`
 was not present in the last run's environment (empty sandbox, nothing in

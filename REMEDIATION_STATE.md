@@ -1,6 +1,6 @@
 # Marq remediation state
 
-Last updated: 2026-12-06, commit `5d5f6a5` — queue closed, tree verified green.
+Last updated: 2026-12-06, commit `30586e7` — queue closed, tree verified green.
 
 **Queue status: closed.** All 41 findings (C-01 … C-10, H-01 … H-45) are ticked
 and nothing unchecked remains. The 2026-12-06 run verified `330b017` without
@@ -9,7 +9,10 @@ second run the same day re-verified `5d5f6a5` with the same three results and
 corrected one false line in this file (see "Known, not yet scheduled" — it
 called `creditAudit.ts` unimported; `tests/v3-features.test.ts` imports it). No new
 defect turned up while re-reading the code, so none was invented to keep the loop
-running. What is left in the repo is the feature backlog in `FIXES_V15.md` →
+running. A third run re-verified `30586e7` (the docs-only commit after `5d5f6a5`)
+with the same three results — `tsc --noEmit` clean, 86/86 tests pass, `next build`
+clean — found nothing unchecked, changed no code, and pushed only this note. What
+is left in the repo is the feature backlog in `FIXES_V15.md` →
 "Still open" (grade curves read by the results engine, per-department assessment
 templates, academic years and departments, staff MFA and idle timeout, a
 keyboard-navigable marks grid, CSP `unsafe-inline` → nonce, test coverage for API

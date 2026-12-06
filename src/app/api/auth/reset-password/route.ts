@@ -3,6 +3,7 @@ import { z } from "zod";
 import { validateSaiUniversityEmail } from "@/lib/auth/domain";
 import { hashPassword, hashSecretToken, validatePasswordStrength } from "@/lib/auth/crypto";
 import { checkRateLimit, getClientIp, logSecurityEvent, revokeAllUserSessions, verifyCsrfOrigin } from "@/lib/auth/session";
+import { interpretOtpStep, interpretPasswordWrite, OTP_CHECK_FAILED_MESSAGE } from "@/lib/auth/passwordReset";
 import { getSupabaseAdmin, isDemoMode } from "@/lib/db/supabase";
 
 const resetSchema = z.object({
@@ -50,18 +51,26 @@ export async function POST(req: NextRequest) {
   const otpHash = hashSecretToken(parsed.data.otp, "otp");
   const supabase = getSupabaseAdmin();
 
-  const { data: status } = await supabase.rpc("verify_and_consume_otp", {
+  // Both the RPC and the write below can fail without returning a row, and a
+  // failure is not the same answer as a wrong code. Keep the error so each step
+  // can tell them apart instead of reporting a success that did not happen (or
+  // blaming the user's valid code for a database fault).
+  const { data: status, error: otpErr } = await supabase.rpc("verify_and_consume_otp", {
     p_email: email,
     p_purpose: "password_reset",
     p_otp_hash: otpHash,
   });
 
-  if (status !== "ok") {
+  const otpStep = interpretOtpStep({ otpStatus: status, otpError: otpErr });
+  if (otpStep === "server_error") {
+    return NextResponse.json({ error: OTP_CHECK_FAILED_MESSAGE }, { status: 500 });
+  }
+  if (otpStep === "invalid_code") {
     return NextResponse.json({ error: "Invalid or expired reset code." }, { status: 400 });
   }
 
   const newHash = await hashPassword(parsed.data.newPassword);
-  const { data: user } = await supabase
+  const { data: user, error: writeErr } = await supabase
     .from("users")
     .update({
       password_hash: newHash,
@@ -72,13 +81,16 @@ export async function POST(req: NextRequest) {
     })
     .eq("email", email)
     .select("id")
-    .single();
+    .maybeSingle();
 
-  if (user) {
-    // SECURITY: Revoke all existing sessions on password reset
-    await revokeAllUserSessions(user.id);
-    await logSecurityEvent(user.id, "AUTH_PASSWORD_RESET_COMPLETED", email, ip);
+  const write = interpretPasswordWrite({ user, writeError: writeErr });
+  if (write.kind === "server_error") {
+    return NextResponse.json({ error: write.message }, { status: 500 });
   }
+
+  // SECURITY: Revoke all existing sessions on password reset
+  await revokeAllUserSessions(write.userId);
+  await logSecurityEvent(write.userId, "AUTH_PASSWORD_RESET_COMPLETED", email, ip);
 
   return NextResponse.json({ ok: true, message: "Password updated and all previous sessions signed out. You can now log in." });
 }

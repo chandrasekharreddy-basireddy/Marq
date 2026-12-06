@@ -18,7 +18,13 @@
  *    list while their access survived: the screen said "no instructors" about a
  *    course that still had one.
  *
- * The two decisions live here so the routes cannot disagree again.
+ * A fourth way was still open: `POST /api/admin/offerings/[id]/faculty` accepts
+ * `role: "owner"` and wrote only the staff row. The offering then had two
+ * owners — the old one, still named in `faculty_user_id` and therefore still
+ * first in every access check, and the new one whose `owner` row the screen
+ * rendered as if it granted the same thing. See `ownerAssignment`.
+ *
+ * The decisions live here so the routes cannot disagree again.
  */
 
 /**
@@ -50,4 +56,32 @@ export function removalClearsOwner(params: {
   const current = params.currentOwnerId ?? null;
   if (!userId || !current) return false;
   return userId === current;
+}
+
+/**
+ * What adding someone to an offering's staff list must do, in both places.
+ *
+ * `role: "owner"` is a reassignment, not an extra row: the column has to move
+ * with the row, and the previous owner's `owner` row has to go, or the offering
+ * ends up with two owners of record and the previous one keeps the rights the
+ * column grants. `co_instructor` (the default) touches nothing but the row.
+ */
+export function ownerAssignment(params: {
+  requestedRole?: "owner" | "co_instructor" | null;
+  currentOwnerId: string | null | undefined;
+  targetUserId: string;
+}): {
+  roleInOffering: "owner" | "co_instructor";
+  movesOwnerColumn: boolean;
+  detachPreviousOwnerId: string | null;
+} {
+  const current = params.currentOwnerId ?? null;
+  if (params.requestedRole !== "owner") {
+    return { roleInOffering: "co_instructor", movesOwnerColumn: false, detachPreviousOwnerId: null };
+  }
+  return {
+    roleInOffering: "owner",
+    movesOwnerColumn: current !== params.targetUserId,
+    detachPreviousOwnerId: ownerToDetach({ currentOwnerId: current, nextOwnerId: params.targetUserId }),
+  };
 }

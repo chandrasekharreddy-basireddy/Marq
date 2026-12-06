@@ -231,6 +231,47 @@ function detectArchetype(filename: string, headers: string[]): MarksheetArchetyp
   return "GENERIC_ASSESSMENT";
 }
 
+/**
+ * Read the first sheet of an uploaded workbook as header-keyed rows.
+ *
+ * `POST /api/admin/roster-promote` used to call `XLSX.read` and
+ * `sheet_to_json` straight, so a corrupt attachment threw out of the handler
+ * (a 500 with no message) and a workbook with no sheets threw on
+ * `sheet_to_json(undefined)`. The sibling roster route already turns parser
+ * failures into a 400 with the reason; this keeps the two the same.
+ */
+export function readFirstSheetRows(
+  buffer: ArrayBuffer | Buffer,
+  what = "file"
+): Array<Record<string, unknown>> {
+  let workbook: XLSX.WorkBook;
+  try {
+    workbook = XLSX.read(buffer, { type: "buffer", cellDates: false });
+  } catch {
+    throw new Error(`Could not read the ${what}. Upload a valid CSV or Excel file.`);
+  }
+
+  const firstSheetName = workbook.SheetNames[0];
+  if (!firstSheetName) {
+    throw new Error(`The ${what} contains no sheets.`);
+  }
+
+  let rows: Array<Record<string, unknown>>;
+  try {
+    rows = XLSX.utils.sheet_to_json<Record<string, unknown>>(workbook.Sheets[firstSheetName], {
+      defval: "",
+    });
+  } catch {
+    throw new Error(`Could not read the ${what}. Upload a valid CSV or Excel file.`);
+  }
+
+  if (rows.length === 0) {
+    throw new Error(`The ${what} has no data rows.`);
+  }
+
+  return rows;
+}
+
 export function parseMarksheetBuffer(
   buffer: ArrayBuffer | Buffer,
   filename: string,

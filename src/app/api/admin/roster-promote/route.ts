@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import * as XLSX from "@e965/xlsx";
+import { readFirstSheetRows } from "@/lib/parser/sheetParser";
 import { getClientIp, getSessionUser, logSecurityEvent, verifyCsrfOrigin } from "@/lib/auth/session";
 import { getSupabaseAdmin, isDemoMode } from "@/lib/db/supabase";
 
@@ -32,9 +32,19 @@ export async function POST(req: NextRequest) {
   }
 
   const buf = Buffer.from(await file.arrayBuffer());
-  const wb = XLSX.read(buf, { type: "buffer" });
-  const sheet = wb.Sheets[wb.SheetNames[0]];
-  const rows = XLSX.utils.sheet_to_json<Record<string, unknown>>(sheet, { defval: "" });
+
+  // A corrupt or sheet-less attachment used to throw straight out of the
+  // handler, so the admin got a bare 500 with nothing to act on. Read it the
+  // way the roster route does and answer 400 with the reason.
+  let rows: Array<Record<string, unknown>>;
+  try {
+    rows = readFirstSheetRows(buf, "roster file");
+  } catch (err) {
+    return NextResponse.json(
+      { error: err instanceof Error ? err.message : "Could not read the roster file." },
+      { status: 400 }
+    );
+  }
 
   if (demo || !user) {
     return NextResponse.json({

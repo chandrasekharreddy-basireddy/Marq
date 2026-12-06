@@ -3,7 +3,7 @@ import { z } from "zod";
 import { getSupabaseAdmin } from "@/lib/db/supabase";
 import { requireRoles, jsonError } from "@/lib/auth/guard";
 import { resolveOfferingAccess } from "@/lib/auth/offeringAccess";
-import { removalClearsOwner } from "@/lib/auth/offeringStaff";
+import { ownerAssignment, removalClearsOwner } from "@/lib/auth/offeringStaff";
 
 type Ctx = { params: Promise<{ id: string }> };
 
@@ -100,19 +100,66 @@ export async function POST(req: NextRequest, ctx: Ctx) {
     return NextResponse.json({ ok: true, kind: "ta", user });
   }
 
+  // `role: "owner"` names a new owner of the offering, so it has to move the
+  // column as well as write the staff row — and take the previous owner's
+  // `owner` row away, exactly as PATCH /api/admin/offerings/[id] does. Writing
+  // only the row left two owners of record: the old one still first in every
+  // access check through `faculty_user_id`, the new one granted co-teacher
+  // rights behind a screen that called them the owner.
+  const { data: offering, error: readErr } = await supabase
+    .from("course_offerings")
+    .select("id, faculty_user_id")
+    .eq("id", id)
+    .maybeSingle();
+  if (readErr) return jsonError("Could not read the offering.", 500);
+  if (!offering) return jsonError("Offering not found.", 404);
+
+  const plan = ownerAssignment({
+    requestedRole: parsed.data.role,
+    currentOwnerId: offering.faculty_user_id as string | null,
+    targetUserId: user.id,
+  });
+
+  if (plan.movesOwnerColumn) {
+    const { error: ownerErr } = await supabase
+      .from("course_offerings")
+      .update({ faculty_user_id: user.id })
+      .eq("id", id);
+    if (ownerErr) return jsonError("Could not make that account the offering's owner.", 500);
+  }
+
   const { error } = await supabase
     .from("offering_faculty")
     .upsert(
       {
         offering_id: id,
         user_id: user.id,
-        role_in_offering: parsed.data.role ?? "co_instructor",
+        role_in_offering: plan.roleInOffering,
         added_by: guard.id,
       },
       { onConflict: "offering_id,user_id" }
     );
 
-  if (error) return jsonError("Could not assign instructor: ", 500);
+  if (error) {
+    return jsonError(
+      plan.movesOwnerColumn
+        ? "The offering's owner was changed, but its staff row could not be written. Retry."
+        : "Could not assign that instructor. Retry.",
+      500
+    );
+  }
+
+  if (plan.detachPreviousOwnerId) {
+    const { error: detachErr } = await supabase
+      .from("offering_faculty")
+      .delete()
+      .eq("offering_id", id)
+      .eq("user_id", plan.detachPreviousOwnerId);
+    if (detachErr) {
+      return jsonError("The offering was reassigned, but the previous owner is still attached. Retry.", 500);
+    }
+  }
+
   return NextResponse.json({ ok: true, kind: "instructor", user });
 }
 

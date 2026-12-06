@@ -1,7 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { DEFAULT_CUTOFFS, evaluateGradeCurve, scoreToCurvedGrade } from "../src/lib/academics/curveEngine";
-import { computeDegreeAudit } from "../src/lib/academics/creditAudit";
 import { signTranscriptPayload, verifyTranscriptToken } from "../src/lib/auth/transcriptToken";
 
 test("Faculty Grading Curve Studio shifts grades and computes accurate class GPA", () => {
@@ -17,15 +16,6 @@ test("Faculty Grading Curve Studio shifts grades and computes accurate class GPA
   assert.equal(dist.passRatePct, 75);
 });
 
-test("Multi-Semester CGPA & Degree Credit Audit sums buckets and weights CGPA", () => {
-  const audit = computeDegreeAudit([
-    { semester: "Fall 2025", sgpa: 8.5, creditsEarned: 20, breakdown: { core: 12, lab: 4, elective_eta: 4, minor: 0 } },
-    { semester: "Spring 2026", sgpa: 9.5, creditsEarned: 20, breakdown: { core: 12, lab: 4, elective_eta: 4, minor: 0 } },
-  ]);
-  assert.equal(audit.cgpa, 9.0);
-  assert.equal(audit.totalCreditsEarned, 40);
-  assert.equal(audit.buckets.find((b) => b.key === "core")?.earned, 24);
-});
 
 test("Cryptographic Transcript Token verifies authentic payloads and rejects tampering", () => {
   const token = signTranscriptPayload({

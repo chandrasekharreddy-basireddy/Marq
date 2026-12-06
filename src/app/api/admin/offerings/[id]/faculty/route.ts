@@ -3,6 +3,7 @@ import { z } from "zod";
 import { getSupabaseAdmin } from "@/lib/db/supabase";
 import { requireRoles, jsonError } from "@/lib/auth/guard";
 import { resolveOfferingAccess } from "@/lib/auth/offeringAccess";
+import { removalClearsOwner } from "@/lib/auth/offeringStaff";
 
 type Ctx = { params: Promise<{ id: string }> };
 
@@ -125,8 +126,40 @@ export async function DELETE(req: NextRequest, ctx: Ctx) {
   if (!userId) return jsonError("userId is required.");
 
   const supabase = getSupabaseAdmin();
-  await supabase.from("offering_faculty").delete().eq("offering_id", id).eq("user_id", userId);
-  await supabase.from("offering_tas").delete().eq("offering_id", id).eq("ta_user_id", userId);
 
-  return NextResponse.json({ ok: true });
+  const { data: offering, error: readErr } = await supabase
+    .from("course_offerings")
+    .select("id, faculty_user_id")
+    .eq("id", id)
+    .maybeSingle();
+  if (readErr) return jsonError("Could not read the offering.", 500);
+  if (!offering) return jsonError("Offering not found.", 404);
+
+  const [facultyDel, taDel] = await Promise.all([
+    supabase.from("offering_faculty").delete().eq("offering_id", id).eq("user_id", userId),
+    supabase.from("offering_tas").delete().eq("offering_id", id).eq("ta_user_id", userId),
+  ]);
+  if (facultyDel.error || taDel.error) {
+    return jsonError("Could not remove that assignment.", 500);
+  }
+
+  // Removing the owner from the staff list used to leave
+  // course_offerings.faculty_user_id in place, so the screen showed an offering
+  // with no instructors while the "removed" owner still held every right this
+  // route was meant to take away. Clear the column with the row.
+  const ownerCleared = removalClearsOwner({
+    userId,
+    currentOwnerId: offering.faculty_user_id as string | null,
+  });
+  if (ownerCleared) {
+    const { error } = await supabase
+      .from("course_offerings")
+      .update({ faculty_user_id: null })
+      .eq("id", id);
+    if (error) {
+      return jsonError("The staff row was removed, but the offering still names its owner. Retry.", 500);
+    }
+  }
+
+  return NextResponse.json({ ok: true, ownerCleared });
 }

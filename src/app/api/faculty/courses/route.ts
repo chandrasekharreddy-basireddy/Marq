@@ -4,6 +4,7 @@ import { getSupabaseAdmin, isDemoMode } from "@/lib/db/supabase";
 import { DEMO_OFFERINGS, DEMO_RECHECKS } from "@/lib/demo/mockData";
 import { offeringIdsForUser } from "@/lib/auth/offeringAccess";
 import { isOversight } from "@/lib/auth/permissions";
+import { fetchAllRows } from "@/lib/db/paged";
 
 export const dynamic = "force-dynamic";
 
@@ -36,6 +37,9 @@ type RawOffering = {
   assessments: Array<{ id: string; status: string }> | null;
 };
 
+/** How many ids go into one `.in(...)` filter — 400 UUIDs is a 15 KB URL. */
+const ID_CHUNK = 100;
+
 function toOfferingRow(row: RawOffering, counts: Map<string, number>): OfferingRow {
   const assessments = row.assessments ?? [];
   return {
@@ -59,13 +63,23 @@ async function enrolmentCounts(
 ): Promise<Map<string, number>> {
   const counts = new Map<string, number>();
   if (offeringIds.length === 0) return counts;
-  const { data: enrolments } = await supabase
-    .from("enrollments")
-    .select("offering_id")
-    .in("offering_id", offeringIds);
-  for (const row of enrolments ?? []) {
-    const id = (row as { offering_id: string }).offering_id;
-    counts.set(id, (counts.get(id) ?? 0) + 1);
+  // PostgREST caps a response at 1000 rows and truncates silently (H-40). An
+  // oversight caller asks for every enrolment in the university, so `enrolledCount`
+  // came back short — and zero — for every offering past the cap: the very
+  // "undefined students" this mapper was written to fix. Page each id chunk.
+  for (let i = 0; i < offeringIds.length; i += ID_CHUNK) {
+    const slice = offeringIds.slice(i, i + ID_CHUNK);
+    const rows = await fetchAllRows<{ id: string; offering_id: string }>((from, to) =>
+      supabase
+        .from("enrollments")
+        .select("id, offering_id")
+        .in("offering_id", slice)
+        .order("id")
+        .range(from, to)
+    );
+    for (const row of rows) {
+      counts.set(row.offering_id, (counts.get(row.offering_id) ?? 0) + 1);
+    }
   }
   return counts;
 }
@@ -96,7 +110,12 @@ export async function GET() {
     const { data, error } = await query;
     if (error) return NextResponse.json({ error: "Could not load course offerings." }, { status: 500 });
     const rows = (data ?? []) as unknown as RawOffering[];
-    const counts = await enrolmentCounts(supabase, rows.map((o) => o.id));
+    let counts: Map<string, number>;
+    try {
+      counts = await enrolmentCounts(supabase, rows.map((o) => o.id));
+    } catch {
+      return NextResponse.json({ error: "Could not count enrolments." }, { status: 500 });
+    }
     return NextResponse.json(
       { offerings: rows.map((o) => toOfferingRow(o, counts)), scope: user.role },
       { headers: { "Cache-Control": "no-store, private" } }
@@ -113,7 +132,12 @@ export async function GET() {
   if (error) return NextResponse.json({ error: "Could not load course offerings." }, { status: 500 });
 
   const rows = (data ?? []) as unknown as RawOffering[];
-  const counts = await enrolmentCounts(supabase, rows.map((o) => o.id));
+  let counts: Map<string, number>;
+  try {
+    counts = await enrolmentCounts(supabase, rows.map((o) => o.id));
+  } catch {
+    return NextResponse.json({ error: "Could not count enrolments." }, { status: 500 });
+  }
 
   return NextResponse.json(
     { offerings: rows.map((o) => toOfferingRow(o, counts)) },

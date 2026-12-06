@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { getSupabaseAdmin } from "@/lib/db/supabase";
 import { requireRoles, jsonError } from "@/lib/auth/guard";
+import { fetchAllRows } from "@/lib/db/paged";
 
 const offeringSchema = z.object({
   courseId: z.string().uuid(),
@@ -36,23 +37,34 @@ export async function GET(req: NextRequest) {
 
   if (schoolFilter) query = query.eq("courses.school_code", schoolFilter);
 
-  const [{ data: offerings, error }, { data: enrolments }, { data: assessments }] = await Promise.all([
-    query,
-    supabase.from("enrollments").select("offering_id"),
-    supabase.from("assessments").select("offering_id, status"),
-  ]);
-
+  const { data: offerings, error } = await query;
   if (error) return jsonError("Could not load offerings.", 500);
 
+  // Both counts are aggregate reads over the whole institution. PostgREST caps a
+  // response at 1000 rows and truncates silently (H-40), so an offering past the
+  // cap reported 0 students and 0 published assessments on the admin screen.
+  let enrolments: Array<{ id: string; offering_id: string }>;
+  let assessments: Array<{ id: string; offering_id: string; status: string }>;
+  try {
+    [enrolments, assessments] = await Promise.all([
+      fetchAllRows<{ id: string; offering_id: string }>((from, to) =>
+        supabase.from("enrollments").select("id, offering_id").order("id").range(from, to)
+      ),
+      fetchAllRows<{ id: string; offering_id: string; status: string }>((from, to) =>
+        supabase.from("assessments").select("id, offering_id, status").order("id").range(from, to)
+      ),
+    ]);
+  } catch {
+    return jsonError("Could not count students and assessments for these offerings.", 500);
+  }
+
   const enrolmentCount = new Map<string, number>();
-  for (const row of enrolments ?? []) {
-    const id = (row as { offering_id: string }).offering_id;
-    enrolmentCount.set(id, (enrolmentCount.get(id) ?? 0) + 1);
+  for (const row of enrolments) {
+    enrolmentCount.set(row.offering_id, (enrolmentCount.get(row.offering_id) ?? 0) + 1);
   }
   const publishedCount = new Map<string, number>();
-  for (const row of assessments ?? []) {
-    const r = row as { offering_id: string; status: string };
-    if (r.status === "published") publishedCount.set(r.offering_id, (publishedCount.get(r.offering_id) ?? 0) + 1);
+  for (const row of assessments) {
+    if (row.status === "published") publishedCount.set(row.offering_id, (publishedCount.get(row.offering_id) ?? 0) + 1);
   }
 
   return NextResponse.json({
@@ -129,10 +141,17 @@ export async function POST(req: NextRequest) {
   }
 
   if (facultyUserId) {
-    await supabase
+    // The owner is recorded here and in course_offerings.faculty_user_id. This
+    // insert used to have its error thrown away, leaving an offering whose staff
+    // list showed no instructor while the instructor could still teach it. An
+    // offering with no owner row is the defect, so roll the offering back.
+    const { error: staffErr } = await supabase
       .from("offering_faculty")
-      .insert({ offering_id: data.id, user_id: facultyUserId, role_in_offering: "owner" })
-      .then(() => undefined, () => undefined);
+      .insert({ offering_id: data.id, user_id: facultyUserId, role_in_offering: "owner" });
+    if (staffErr) {
+      await supabase.from("course_offerings").delete().eq("id", data.id);
+      return jsonError("Could not attach the instructor, so the offering was not created. Try again.", 500);
+    }
   }
 
   return NextResponse.json({ ok: true, offeringId: data.id }, { status: 201 });

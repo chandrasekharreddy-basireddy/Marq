@@ -24,11 +24,17 @@ export async function resolveOfferingAccess(
     return { allowed: true, isOwner: false, role };
   }
   if (role === "dean") {
-    // A Dean sees their own school only. When the caller did not pass the school,
-    // fall back to the viewer's own so the role is not silently blinded.
-    const own = (viewerSchool ?? "").toUpperCase();
-    const target = (offering.school_code ?? own).toUpperCase();
-    const sameSchool = own !== "" && own === target;
+    // A Dean sees their own school only.
+    //
+    // This used to fall back to the viewer's own school when the caller did not
+    // pass one, so `target === own` and every offering looked like the Dean's —
+    // a Dean of one school could read another school's marks on every route
+    // that called this helper without a school code (marks, analytics, export,
+    // template). Fail closed instead: an offering whose school is unknown is
+    // not evidence that it belongs to this Dean.
+    const own = (viewerSchool ?? "").trim().toUpperCase();
+    const target = (offering.school_code ?? "").trim().toUpperCase();
+    const sameSchool = own !== "" && target !== "" && own === target;
     return { allowed: sameSchool, isOwner: false, role };
   }
   if (role !== "faculty" && role !== "ta") {

@@ -30,10 +30,18 @@ export async function GET(req: NextRequest, ctx: Ctx) {
   const offering = await loadOffering(supabase, id);
   if (!offering) return jsonError("Offering not found.", 404);
 
-  const access = await resolveOfferingAccess(guard.id, guard.role as never, {
-    id: offering.id,
-    faculty_user_id: offering.facultyUserId,
-  });
+  // A Dean is scoped to their own school, so the offering's school has to travel
+  // with the check: without it every offering looked like the Dean's own.
+  const access = await resolveOfferingAccess(
+    guard.id,
+    guard.role as never,
+    {
+      id: offering.id,
+      faculty_user_id: offering.facultyUserId,
+      school_code: offering.course.schoolCode,
+    },
+    guard.schoolCode
+  );
   if (!access.allowed) return jsonError("You are not assigned to this course offering.", 403);
 
   const [roster, assessments] = await Promise.all([

@@ -1,4 +1,5 @@
 import { getSupabaseAdmin } from "@/lib/db/supabase";
+import { fetchAllRows } from "@/lib/db/paged";
 import { sendPushToSubscriptions, pushConfigured, StoredSubscription } from "@/lib/notify/push";
 import { sendTransactionalEmail } from "@/lib/notify/email";
 
@@ -29,6 +30,21 @@ export interface NotifyResult {
 }
 
 const CHUNK = 500;
+
+/**
+ * How many ids go into one `.in(...)` filter.
+ *
+ * PostgREST takes the filter on the URL, so 400 UUIDs is a 15 KB request line
+ * that a proxy can refuse outright; it is also the unit the 1000-row response cap
+ * applies to, which is why the push read below is paged as well.
+ */
+const ID_CHUNK = 100;
+
+function chunkIds(ids: string[], size: number = ID_CHUNK): string[][] {
+  const out: string[][] = [];
+  for (let i = 0; i < ids.length; i += size) out.push(ids.slice(i, i + size));
+  return out;
+}
 
 /**
  * The single entry point for "tell these people something happened".
@@ -62,12 +78,29 @@ export async function notifyUsers(input: NotifyInput): Promise<NotifyResult> {
   }
 
   // 2. Push
-  const { data: subs } = await supabase
-    .from("push_subscriptions")
-    .select("id, user_id, endpoint, p256dh, auth_key")
-    .in("user_id", userIds);
+  //
+  // A cohort publish can name 400 students, each with a phone and a laptop: that
+  // is more subscription rows than PostgREST returns in one response, and it
+  // says nothing when it truncates, so the students past the cap simply never
+  // got a push. Read it in id chunks and page each chunk.
+  const subs: StoredSubscription[] = [];
+  for (const slice of chunkIds(userIds)) {
+    try {
+      const rows = await fetchAllRows<StoredSubscription>((from, to) =>
+        supabase
+          .from("push_subscriptions")
+          .select("id, user_id, endpoint, p256dh, auth_key")
+          .in("user_id", slice)
+          .order("id")
+          .range(from, to)
+      );
+      subs.push(...rows);
+    } catch {
+      // Push is best-effort: a failed read must not cost the in-app rows.
+    }
+  }
 
-  if (subs && subs.length > 0) {
+  if (subs.length > 0) {
     const push = await sendPushToSubscriptions(subs as StoredSubscription[], {
       title: input.title,
       body: input.body,
@@ -78,16 +111,22 @@ export async function notifyUsers(input: NotifyInput): Promise<NotifyResult> {
 
   // 3. Email
   if (input.email) {
-    const { data: users } = await supabase
-      .from("users")
-      .select("id, email, full_name")
-      .in("id", userIds)
-      .eq("is_active", true);
+    const recipients: { id: string; email: string; full_name: string | null }[] = [];
+    for (const slice of chunkIds(userIds)) {
+      const { data } = await supabase
+        .from("users")
+        .select("id, email, full_name")
+        .in("id", slice)
+        .eq("is_active", true);
+      for (const u of data ?? []) {
+        recipients.push(u as { id: string; email: string; full_name: string | null });
+      }
+    }
 
     const cap = input.maxEmails ?? 100;
-    const recipients = (users ?? []).slice(0, cap);
+    const capped = recipients.slice(0, cap);
 
-    for (const user of recipients) {
+    for (const user of capped) {
       const content = input.email({
         id: user.id as string,
         email: user.email as string,

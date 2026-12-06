@@ -20,10 +20,20 @@ export async function GET(req: NextRequest) {
   if (error) return jsonError("Could not load notifications.", 500);
 
   const rows = data ?? [];
+
+  // The unread badge is counted over the whole table, not over the page just
+  // returned: with more than 50 unread the bell used to stop at 50, and once the
+  // newest 50 were read it showed 0 while older unread rows still existed.
+  const { count: unread } = await supabase
+    .from("notifications")
+    .select("id", { count: "exact", head: true })
+    .eq("user_id", guard.id)
+    .is("read_at", null);
+
   return NextResponse.json(
     {
       notifications: rows,
-      unread: rows.filter((n) => !(n as { read_at: string | null }).read_at).length,
+      unread: unread ?? 0,
       pushConfigured: pushConfigured(),
     },
     { headers: { "Cache-Control": "no-store, private" } }

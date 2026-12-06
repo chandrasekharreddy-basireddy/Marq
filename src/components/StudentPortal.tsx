@@ -583,7 +583,11 @@ export function StudentPortal({ demoMode, userId }: StudentPortalProps) {
                           ? "not marked"
                           : `${m.score} out of ${m.maxMarks}`,
                       m.groupName ? `${m.groupName}, worth ${m.groupWeightPct ?? 0} percent` : null,
-                      m.counted === false ? "not counted" : null,
+                      m.counted === false
+                        ? m.attendanceStatus === "exempt"
+                          ? "exempt, not counted"
+                          : "not counted"
+                        : null,
                     ]
                       .filter(Boolean)
                       .join(", ")}
@@ -613,7 +617,9 @@ export function StudentPortal({ demoMode, userId }: StudentPortalProps) {
                           )}
                           {m.counted === false && (
                             <span className="rounded bg-crimson/10 px-1.5 py-0.5 font-semibold text-crimson">
-                              not counted — a higher mark in this group replaced it
+                              {m.attendanceStatus === "exempt"
+                                ? "not counted — exempted, so it is not part of your grade"
+                                : "not counted — a higher mark in this group replaced it"}
                             </span>
                           )}
                         </p>

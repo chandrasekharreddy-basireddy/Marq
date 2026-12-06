@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { getSessionUser } from "@/lib/auth/session";
 import { getSupabaseAdmin, isDemoMode } from "@/lib/db/supabase";
 import { loadStudentCourses } from "@/lib/academics/studentData";
-import { computeCourseResult } from "@/lib/academics/results";
+import { computeCourseResult, countedGroupMarkIds } from "@/lib/academics/results";
 import { DEMO_MARKS, DEMO_RECHECKS, DEMO_USERS } from "@/lib/demo/mockData";
 
 export const dynamic = "force-dynamic";
@@ -114,7 +114,8 @@ export async function GET() {
     };
   });
 
-  // Within each group, mark the best N as counted.
+  // Within each group, mark the best N as counted — with the engine's own rule,
+  // so the screen and the grade can never disagree about which mark counted.
   const groups = new Map<string, typeof enriched>();
   for (const m of enriched) {
     const key = (m as unknown as { assessments: { group_id: string | null } }).assessments.group_id;
@@ -124,14 +125,19 @@ export async function GET() {
     groups.set(key, list);
   }
   for (const [, list] of groups) {
-    // Withheld marks never take a "counted" slot.
-    const rankable = list.filter((m) => (m as unknown as { counted: boolean }).counted);
-    const bestOf = list[0].groupBestOf ?? list.length;
-    if (bestOf >= rankable.length) continue;
-    const ranked = [...rankable].sort((a, b) => (b.pct ?? -1) - (a.pct ?? -1));
-    ranked.slice(bestOf).forEach((m) => {
-      (m as unknown as { counted: boolean }).counted = false;
-    });
+    // Only present/absent marks are graded: an exempt or withheld one never
+    // takes a slot, and a pending one has no score to rank yet.
+    const counted = countedGroupMarkIds(
+      list.map((m) => ({
+        id: m.markId,
+        pct: m.pct,
+        attendanceStatus: String(m.attendance_status),
+      })),
+      list[0].groupBestOf
+    );
+    for (const m of list) {
+      (m as unknown as { counted: boolean }).counted = counted.has(m.markId);
+    }
   }
 
   const { data: rechecks } = await supabase

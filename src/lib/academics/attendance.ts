@@ -22,10 +22,14 @@ export interface AttendanceNumbers {
 
 export interface AttendanceShortage {
   isShort: boolean;
-  /** How many consecutive classes must be attended to reach the threshold. */
-  classesNeeded: number;
-  /** How many more can be missed and still stay above it. */
-  classesCanMiss: number;
+  /**
+   * How many consecutive classes must be attended to reach the threshold, or
+   * `null` when the sheet carried only a percentage and no class counts — the
+   * recovery maths needs both numbers and must not invent a zero.
+   */
+  classesNeeded: number | null;
+  /** How many more can be missed and still stay above it, `null` as above. */
+  classesCanMiss: number | null;
 }
 
 function toNumber(raw: unknown): number | null {
@@ -88,6 +92,14 @@ export function parseAttendanceNumbers(values: Record<string, string>): Attendan
  * Standard shortage maths.
  *   need (attended + x) / (held + x) >= threshold
  *   => x >= (threshold*held - attended) / (1 - threshold)
+ *
+ * Both formulas need the class counts. When the sheet carried only a
+ * percentage — a common "Attendance %" column with no held/attended beside it —
+ * the percentage still says whether the student is short, but the number of
+ * classes that fixes it cannot be derived: `held` and `attended` are 0, so
+ * `(0.75*0 - 0) / 0.25` answered "0 classes needed", which reads as "you are
+ * already fine", and the safe branch answered "you can miss 0 more" for a
+ * student at 95%. Those counts are reported as `null` instead.
  */
 export function computeShortage(
   classesHeld: number | null,
@@ -98,18 +110,21 @@ export function computeShortage(
   const t = Math.max(1, Math.min(100, threshold)) / 100;
   const held = classesHeld ?? 0;
   const attended = classesAttended ?? 0;
+  const countsKnown =
+    typeof classesHeld === "number" && classesHeld > 0 && typeof classesAttended === "number";
 
-  const current = pct ?? (held > 0 ? (attended / held) * 100 : null);
-  if (current === null) return { isShort: false, classesNeeded: 0, classesCanMiss: 0 };
+  const current = pct ?? (countsKnown ? (attended / held) * 100 : null);
+  if (current === null) return { isShort: false, classesNeeded: null, classesCanMiss: null };
 
   if (current + 0.0001 < threshold) {
-    if (t >= 1) return { isShort: true, classesNeeded: Number.MAX_SAFE_INTEGER, classesCanMiss: 0 };
+    if (!countsKnown || t >= 1) return { isShort: true, classesNeeded: null, classesCanMiss: 0 };
     const needed = Math.ceil((t * held - attended) / (1 - t));
     return { isShort: true, classesNeeded: Math.max(0, needed), classesCanMiss: 0 };
   }
 
   // Safe for now: how many future classes can be skipped?
-  const canMiss = t >= 1 ? 0 : Math.floor((attended - t * held) / t);
+  if (!countsKnown || t >= 1) return { isShort: false, classesNeeded: 0, classesCanMiss: null };
+  const canMiss = Math.floor((attended - t * held) / t);
   return { isShort: false, classesNeeded: 0, classesCanMiss: Math.max(0, canMiss) };
 }
 

@@ -1,7 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { computeCourseResult, computeSemesterResults, ResultCourse, ResultMark } from "../src/lib/academics/results";
+import {
+  computeCourseResult,
+  computeSemesterResults,
+  countedGroupMarkIds,
+  ResultCourse,
+  ResultMark,
+} from "../src/lib/academics/results";
 import { summariseAttendance, DEFAULT_ATTENDANCE_THRESHOLD } from "../src/lib/academics/attendance";
 
 /**
@@ -128,4 +134,60 @@ test("H-32 the summary names a threshold only when every course uses the same on
   const empty = summariseAttendance([]);
   assert.equal(empty.threshold, DEFAULT_ATTENDANCE_THRESHOLD);
   assert.equal(empty.coursesBelowThreshold, 0);
+});
+
+/**
+ * H-38: the student's marks screen decided "counted" on its own — every mark
+ * that was not withheld took a slot, so an exempt assessment occupied one and
+ * was shown as counting while the results engine dropped it before scoring.
+ */
+test("H-38 an exempt mark never counts and never takes a best-of slot", () => {
+  const marks = [
+    { id: "quiz-1", pct: 80, attendanceStatus: "present" },
+    { id: "quiz-2", pct: 60, attendanceStatus: "present" },
+    { id: "quiz-3", pct: null, attendanceStatus: "exempt" },
+  ];
+
+  // Best 2 of 3: the two present quizzes count, the exempt one does not — and it
+  // does not displace anything, which is what the old screen got wrong.
+  const bestTwo = countedGroupMarkIds(marks, 2);
+  assert.deepEqual([...bestTwo].sort(), ["quiz-1", "quiz-2"]);
+
+  // Best 3 of 3 (the default): still only the graded marks count.
+  const all = countedGroupMarkIds(marks, 3);
+  assert.equal(all.has("quiz-3"), false);
+  assert.equal(all.size, 2);
+
+  // An absent mark is worth 0% but does occupy a slot, exactly as the engine
+  // scores it; a withheld or pending one takes nothing.
+  const mixed = countedGroupMarkIds(
+    [
+      { id: "a", pct: 70, attendanceStatus: "present" },
+      { id: "b", pct: null, attendanceStatus: "absent" },
+      { id: "c", pct: null, attendanceStatus: "withheld" },
+      { id: "d", pct: null, attendanceStatus: "pending" },
+    ],
+    2
+  );
+  assert.deepEqual([...mixed].sort(), ["a", "b"]);
+
+  // The screen and the engine agree on the group percentage: engine counts 80
+  // and 60 (70% of the group), so the two counted ids are the same two marks.
+  const course = computeCourseResult({
+    offeringId: "o1",
+    courseCode: "CS204",
+    courseTitle: "Foundations of Data Engineering",
+    credits: 4,
+    courseType: "core",
+    schoolCode: "SCDS",
+    semester: "Fall 2026",
+    sectionLabel: "Theory Sec 2",
+    marks: [
+      mark({ assessmentId: "quiz-1", groupId: "g1", groupWeightPct: 100, groupBestOf: 2, maxMarks: 10, score: 8, attendanceStatus: "present" }),
+      mark({ assessmentId: "quiz-2", groupId: "g1", groupWeightPct: 100, groupBestOf: 2, maxMarks: 10, score: 6, attendanceStatus: "present" }),
+      mark({ assessmentId: "quiz-3", groupId: "g1", groupWeightPct: 100, groupBestOf: 2, maxMarks: 10, score: null, attendanceStatus: "exempt" }),
+    ],
+  });
+  assert.equal(course.pct, 70);
+  assert.equal(course.isComplete, true);
 });

@@ -216,3 +216,30 @@ test("Attendance summary aggregates across courses and counts the ones below thr
   assert.equal(summary.overallPct, 78.75);
   assert.equal(summary.coursesBelowThreshold, 1);
 });
+
+test("H-37 a percentage-only sheet does not invent a class count", () => {
+  // The sheet carried "Attendance %" and nothing else: 62% is below 75, but with
+  // no held/attended the maths answered "0 classes needed", which reads as fine.
+  const shortNoCounts = computeShortage(null, null, 62, 75);
+  assert.equal(shortNoCounts.isShort, true);
+  assert.equal(shortNoCounts.classesNeeded, null, "a count that was never in the sheet is not zero");
+  assert.equal(shortNoCounts.classesCanMiss, 0);
+
+  // Same for a safe student: "you can miss 0 more" was equally invented.
+  const safeNoCounts = computeShortage(null, null, 95, 75);
+  assert.equal(safeNoCounts.isShort, false);
+  assert.equal(safeNoCounts.classesCanMiss, null);
+
+  // One count without the other is just as unusable.
+  const heldOnly = computeShortage(40, null, 62, 75);
+  assert.equal(heldOnly.classesNeeded, null);
+
+  // With both counts the numbers are still exact.
+  assert.equal(computeShortage(40, 25, 62.5, 75).classesNeeded, 20);
+  assert.equal(computeShortage(50, 39, 78, 75).classesCanMiss, 2);
+
+  // Nothing known at all: not short, and no number claimed either way.
+  const blank = computeShortage(null, null, null, 75);
+  assert.equal(blank.classesNeeded, null);
+  assert.equal(blank.classesCanMiss, null);
+});

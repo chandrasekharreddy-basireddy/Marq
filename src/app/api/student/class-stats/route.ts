@@ -35,7 +35,8 @@ export async function GET(req: NextRequest) {
     // cohort distribution would hand the raw score back as a percentile.
   }>).filter((m) => m.attendance_status !== "withheld");
 
-  if (own.length === 0) return NextResponse.json({ stats: {} });
+  if (own.length === 0)
+    return NextResponse.json({ stats: {} }, { headers: { "Cache-Control": "no-store, private" } });
 
   const ids = Array.from(new Set(own.map((m) => m.assessment_id)));
   const maxByAssessment = new Map<string, number>();

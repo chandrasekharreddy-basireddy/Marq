@@ -119,6 +119,45 @@ function groupBestOf(marks: ResultMark[]): number {
   return marks.length;
 }
 
+export interface GroupCountCandidate {
+  id: string;
+  /** The mark's percentage, when it has a score to compute one from. */
+  pct: number | null;
+  attendanceStatus: string;
+}
+
+/**
+ * The marks in a best-of group that count toward its score.
+ *
+ * The student's marks screen needs to say "not counted" beside the marks a
+ * higher one displaced, and it used to decide that on its own: every mark that
+ * was not withheld was a candidate, so an exempt assessment took a counted
+ * slot. With `best_of_n` equal to the number of marks in the group nothing was
+ * ever displaced and the exempt mark was shown as counting, while the results
+ * engine (which drops exempt work before scoring, H-31) never counted it. The
+ * two screens disagreed about the same group.
+ *
+ * Only a present or absent mark is graded — an absent one is worth 0% but still
+ * occupies a slot, exactly as `computeGroupedResult` scores it — so exempt,
+ * pending and withheld marks are never counted and never take a slot.
+ */
+export function countedGroupMarkIds(
+  marks: GroupCountCandidate[],
+  bestOf: number | null
+): Set<string> {
+  const value = (m: GroupCountCandidate) =>
+    m.attendanceStatus === "absent" ? 0 : m.pct ?? -1;
+  const graded = marks.filter(
+    (m) => m.attendanceStatus === "present" || m.attendanceStatus === "absent"
+  );
+  const limit =
+    typeof bestOf === "number" && Number.isFinite(bestOf) && bestOf > 0
+      ? Math.min(Math.floor(bestOf), graded.length)
+      : graded.length;
+  const top = [...graded].sort((a, b) => value(b) - value(a)).slice(0, limit);
+  return new Set(top.map((m) => m.id));
+}
+
 /**
  * Group-weighted result: each group's best N marks are averaged, and that single
  * number carries the group's percentage of the course. Groups total 100, so the

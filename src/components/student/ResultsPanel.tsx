@@ -61,8 +61,9 @@ interface AttendanceCourse {
   pct: number | null;
   threshold: number;
   isShort: boolean;
-  classesNeeded: number;
-  classesCanMiss: number;
+  /** Null when the sheet carried only a percentage and no class counts. */
+  classesNeeded: number | null;
+  classesCanMiss: number | null;
 }
 
 interface AttendancePayload {
@@ -318,17 +319,23 @@ export function ResultsPanel({ demoMode }: { demoMode: boolean }) {
                   </span>
                 </div>
                 <p className="mt-1 text-[11px] text-ink-muted">
-                  {course.classesAttended ?? 0}/{course.classesHeld ?? 0} classes · threshold {course.threshold}%
+                  {course.classesHeld != null
+                    ? `${course.classesAttended ?? 0}/${course.classesHeld} classes`
+                    : "class counts not reported"}{" "}
+                  · threshold {course.threshold}%
                 </p>
                 {course.isShort ? (
                   <p className="mt-1 inline-flex items-center gap-1 text-[11px] font-semibold text-crimson">
                     <AlertTriangle className="h-3 w-3" />
-                    Short by {course.classesNeeded} class{course.classesNeeded === 1 ? "" : "es"} — attend the next{" "}
-                    {course.classesNeeded} without a break to recover.
+                    {course.classesNeeded === null
+                      ? "Below the threshold — the uploaded sheet has no class counts, so ask your faculty how many classes you need to recover."
+                      : `Short by ${course.classesNeeded} class${course.classesNeeded === 1 ? "" : "es"} — attend the next ${course.classesNeeded} without a break to recover.`}
                   </p>
                 ) : (
                   <p className="mt-1 text-[11px] text-sage">
-                    Safe — you can miss {course.classesCanMiss} more class{course.classesCanMiss === 1 ? "" : "es"}.
+                    {course.classesCanMiss === null
+                      ? "Above the threshold — the uploaded sheet has no class counts, so how many you can still miss is not known."
+                      : `Safe — you can miss ${course.classesCanMiss} more class${course.classesCanMiss === 1 ? "" : "es"}.`}
                   </p>
                 )}
               </div>

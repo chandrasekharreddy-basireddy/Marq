@@ -184,6 +184,35 @@ export function FacultyPortal({ demoMode, isTa = false, role = "faculty" }: Facu
     return [];
   };
 
+  const [bulkBusy, setBulkBusy] = useState(false);
+
+  // Submitting is per assessment, not per student: one call covers every mark in
+  // it, so a class of 90 is one button, not 270.
+  const submitAll = async (assessmentIds: string[]) => {
+    setBulkBusy(true);
+    const failures: string[] = [];
+    for (const id of assessmentIds) {
+      if (demoMode) continue;
+      const res = await fetch("/api/faculty/publish", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ assessmentId: id, action: "submitted" }),
+      });
+      if (!res.ok) {
+        const d = await res.json().catch(() => ({}));
+        failures.push((d as { error?: string }).error ?? "failed");
+      } else {
+        setDrafts((prev) =>
+          prev.map((d) => (d.assessmentId === id ? { ...d, workflowState: "submitted" } : d))
+        );
+      }
+    }
+    setBulkBusy(false);
+    if (failures.length > 0) {
+      setErrorMsg(`${failures.length} assessment(s) could not be submitted: ${failures[0]}`);
+    }
+  };
+
   const transition = async (assessmentId: string, action: "submitted" | "approved" | "published" | "draft" | "rejected") => {
     if (!demoMode) {
       const res = await fetch("/api/faculty/publish", {
@@ -539,10 +568,51 @@ export function FacultyPortal({ demoMode, isTa = false, role = "faculty" }: Facu
         </div>
       )}
 
+      {/* The gate: no mark is written until the plan adds up to 100%. */}
+      {selectedOffering && (
+        <PlanGate
+          offeringId={selectedOffering}
+          columns={(() => {
+            // Before the first commit there are no assessments, only the parsed
+            // file — so the gate reads the columns from the preview, not the
+            // drafts. Otherwise it never appears on a fresh course.
+            const fromPreview = (preview?.rows ?? []).flatMap((r) => r.scores ?? []);
+            const source =
+              fromPreview.length > 0
+                ? fromPreview
+                : drafts.map((d) => ({ assessmentTitle: d.assessmentTitle, maxMarks: d.maxMarks }));
+            const seen = new Set<string>();
+            return source
+              .filter((c) => {
+                if (seen.has(c.assessmentTitle)) return false;
+                seen.add(c.assessmentTitle);
+                return true;
+              })
+              .map((c) => ({ title: c.assessmentTitle, maxMarks: c.maxMarks }));
+          })()}
+        />
+      )}
+
       {/* Inline Quick-Edit, Makeup Flag & Publish Controls */}
       <div className="editorial-card overflow-hidden">
-        <div className="border-b border-line px-5 py-3.5">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-5 py-3.5">
           <h3 className="font-serif text-lg font-semibold">Publish Controls &amp; Inline Quick-Edit</h3>
+          {(() => {
+            const unique = Array.from(new Map(drafts.map((d) => [d.assessmentId, d])).values());
+            const draftsOnly = unique.filter((d) => (d.workflowState ?? "draft") === "draft");
+            if (draftsOnly.length === 0) return null;
+            return (
+              <button
+                onClick={() => submitAll(draftsOnly.map((d) => d.assessmentId))}
+                disabled={bulkBusy}
+                className="rounded-md bg-academic px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50"
+              >
+                {bulkBusy
+                  ? "Submitting…"
+                  : `Submit all ${draftsOnly.length} assessment${draftsOnly.length === 1 ? "" : "s"} for approval`}
+              </button>
+            );
+          })()}
         </div>
         <div className="divide-y divide-line">
           {drafts.map((item) => (
@@ -655,31 +725,6 @@ export function FacultyPortal({ demoMode, isTa = false, role = "faculty" }: Facu
           ))}
         </div>
       </div>
-
-      {/* The gate: no mark is written until the plan adds up to 100%. */}
-      {selectedOffering && (
-        <PlanGate
-          offeringId={selectedOffering}
-          columns={(() => {
-            // Before the first commit there are no assessments, only the parsed
-            // file — so the gate reads the columns from the preview, not the
-            // drafts. Otherwise it never appears on a fresh course.
-            const fromPreview = (preview?.rows ?? []).flatMap((r) => r.scores ?? []);
-            const source =
-              fromPreview.length > 0
-                ? fromPreview
-                : drafts.map((d) => ({ assessmentTitle: d.assessmentTitle, maxMarks: d.maxMarks }));
-            const seen = new Set<string>();
-            return source
-              .filter((c) => {
-                if (seen.has(c.assessmentTitle)) return false;
-                seen.add(c.assessmentTitle);
-                return true;
-              })
-              .map((c) => ({ title: c.assessmentTitle, maxMarks: c.maxMarks }));
-          })()}
-        />
-      )}
 
       {/* V2 Feature: In-Place Recheck Ticket Resolution */}
       <div className="editorial-card p-6">

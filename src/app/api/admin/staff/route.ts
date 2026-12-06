@@ -57,12 +57,13 @@ export async function POST(req: NextRequest) {
 
   const email = domainCheck.normalizedEmail;
   const supabase = getSupabaseAdmin();
+  const schoolCode = parsed.data.schoolCode ?? domainCheck.schoolCode ?? null;
 
   const { error } = await supabase.from("staff_allowlist").upsert(
     {
       email,
       assigned_role: parsed.data.assignedRole,
-      school_code: parsed.data.schoolCode ?? domainCheck.schoolCode,
+      school_code: schoolCode,
       department: parsed.data.department ?? null,
       added_by: user.id,
     },
@@ -73,13 +74,37 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Failed to update staff allowlist." }, { status: 500 });
   }
 
-  await supabase
+  // The session reads role and school from `users`, not from the allowlist, so a
+  // change that stops at the allowlist never reaches the account. A Dean moved to
+  // another school kept the school they signed up with — and could still open that
+  // school's offerings — while a Dean given their first school stayed on
+  // `school_code = NULL`, where every scoped route fails closed and their recheck
+  // queue is empty. Signup writes both rows; this does too.
+  const accountPatch: { role: string; updated_at: string; school_code?: string } = {
+    role: parsed.data.assignedRole,
+    updated_at: new Date().toISOString(),
+  };
+  // Only a stated school is written: a missing one means "unchanged", not "none",
+  // so a role change alone must not wipe the school the account already has.
+  if (schoolCode) accountPatch.school_code = schoolCode;
+
+  const { error: accountError } = await supabase
     .from("users")
-    .update({ role: parsed.data.assignedRole, updated_at: new Date().toISOString() })
+    .update(accountPatch)
     .eq("email", email);
+
+  if (accountError) {
+    // The allowlist now disagrees with the account. Say so rather than reporting
+    // success: the account keeps the old role and school until this is retried.
+    return NextResponse.json(
+      { error: "Saved to the staff allowlist, but the existing account could not be updated. Retry." },
+      { status: 500 }
+    );
+  }
 
   await logSecurityEvent(user.id, "STAFF_ALLOWLIST_UPDATED", email, getClientIp(req), {
     assignedRole: parsed.data.assignedRole,
+    schoolCode,
   });
 
   return NextResponse.json({ ok: true });

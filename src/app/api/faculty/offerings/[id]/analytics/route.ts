@@ -10,6 +10,7 @@ import {
   loadRoster,
 } from "@/lib/academics/offeringData";
 import { computeCourseResult } from "@/lib/academics/results";
+import { computeItemAnalysis } from "@/lib/academics/itemAnalysis";
 
 type Ctx = { params: Promise<{ id: string }> };
 
@@ -59,36 +60,17 @@ export async function GET(req: NextRequest, ctx: Ctx) {
   const marks = await loadMarks(supabase, assessments.map((a) => a.id));
 
   // ---- per-assessment item analysis ----------------------------------------
+  // The pass rate counts absences as zeros; the distribution describes the marks
+  // that were submitted. Both live in computeItemAnalysis so the two cannot
+  // drift apart again.
   const perAssessment = assessments.map((assessment) => {
     const cells = marks.filter((m) => m.assessmentId === assessment.id);
-    const scored = cells.filter((m) => m.attendanceStatus === "present" && typeof m.score === "number");
-    const pcts = scored.map((m) => ((m.score as number) / (assessment.maxMarks || 100)) * 100);
-    const absent = cells.filter((m) => m.attendanceStatus === "absent").length;
-    const exempt = cells.filter((m) => m.attendanceStatus === "exempt").length;
-    const graded = scored.length + absent;
-    const buckets = Array.from({ length: 10 }, (_, i) => ({
-      label: `${i * 10}-${i === 9 ? 100 : i * 10 + 9}`,
-      count: 0,
-    }));
-    for (const pct of pcts) {
-      const idx = Math.min(9, Math.max(0, Math.floor(pct / 10)));
-      buckets[idx].count++;
-    }
     return {
       id: assessment.id,
       title: assessment.title,
       maxMarks: assessment.maxMarks,
       status: assessment.status,
-      graded,
-      notGraded: roster.length - graded,
-      absent,
-      exempt,
-      meanPct: pcts.length ? round1(pcts.reduce((s, n) => s + n, 0) / pcts.length) : null,
-      medianPct: pcts.length ? round1(median(pcts) as number) : null,
-      highestPct: pcts.length ? round1(Math.max(...pcts)) : null,
-      lowestPct: pcts.length ? round1(Math.min(...pcts)) : null,
-      passRatePct: pcts.length ? round1((pcts.filter((p) => p >= 40).length / pcts.length) * 100) : null,
-      buckets,
+      ...computeItemAnalysis(cells, assessment.maxMarks, roster.length),
     };
   });
 

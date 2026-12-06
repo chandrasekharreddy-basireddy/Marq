@@ -3,6 +3,7 @@ import { z } from "zod";
 import { getSessionUser, verifyCsrfOrigin } from "@/lib/auth/session";
 import { getSupabaseAdmin, isDemoMode } from "@/lib/db/supabase";
 import { resolveOfferingAccess } from "@/lib/auth/offeringAccess";
+import { duplicateAssessmentTitles } from "@/lib/academics/planTitles";
 
 export const maxDuration = 30;
 
@@ -76,6 +77,22 @@ export async function POST(req: NextRequest, ctx: Ctx) {
     }
   }
 
+  // One assessment, one group. The plan is written by title, so a title that
+  // appears twice moves the same assessment row twice: the later group takes it,
+  // the earlier one is saved empty, its weight drops out of the course total and
+  // the course can never be complete again.
+  const titles = parsed.data.groups.flatMap((g) => g.assessments.map((a) => a.title));
+  const duplicateTitles = duplicateAssessmentTitles(titles);
+  if (duplicateTitles.length > 0) {
+    return NextResponse.json(
+      {
+        error: `"${duplicateTitles[0]}" appears more than once in this plan. Each assessment belongs to one group.`,
+        duplicates: duplicateTitles,
+      },
+      { status: 400 }
+    );
+  }
+
   const { id: offeringId } = await ctx.params;
   const supabase = getSupabaseAdmin();
 
@@ -124,7 +141,6 @@ export async function POST(req: NextRequest, ctx: Ctx) {
     .eq("offering_id", offeringId);
   const oldGroupIds = (oldGroups ?? []).map((g) => g.id as string);
 
-  const titles = parsed.data.groups.flatMap((g) => g.assessments.map((a) => a.title));
   const { data: existingRows, error: existingErr } = await supabase
     .from("assessments")
     .select("id, title, workflow_state, group_id")

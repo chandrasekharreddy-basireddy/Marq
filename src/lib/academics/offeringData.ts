@@ -1,4 +1,5 @@
 import { getSupabaseAdmin } from "@/lib/db/supabase";
+import { fetchAllRows } from "@/lib/db/paged";
 import type { ResultCourse, ResultMark } from "@/lib/academics/results";
 import type { CourseType } from "@/lib/academics/results";
 
@@ -163,6 +164,24 @@ export async function loadAssessments(supabase: Supabase, offeringId: string): P
   });
 }
 
+interface MarkRow {
+  id: string;
+  assessment_id: string;
+  student_id: string;
+  score: number | null;
+  attendance_status: ResultMark["attendanceStatus"];
+}
+
+/**
+ * Every mark cell for these assessments.
+ *
+ * The chunking below only splits the assessment ids; it never bounded the row
+ * count. One chunk is assessments × students, and PostgREST stops at 1000 rows
+ * without an error — a 120-student course with ten assessments lost 200 cells,
+ * and each lost cell read as "not graded". Paging with `.range()` is the only
+ * way past the cap, so the read is ordered by the primary key and walked in
+ * windows.
+ */
 export async function loadMarks(
   supabase: Supabase,
   assessmentIds: string[]
@@ -171,17 +190,22 @@ export async function loadMarks(
   const out: MarkCell[] = [];
   const CHUNK = 100;
   for (let i = 0; i < assessmentIds.length; i += CHUNK) {
-    const { data } = await supabase
-      .from("marks")
-      .select("id, assessment_id, student_id, score, attendance_status")
-      .in("assessment_id", assessmentIds.slice(i, i + CHUNK));
-    for (const row of data ?? []) {
+    const slice = assessmentIds.slice(i, i + CHUNK);
+    const rows = await fetchAllRows<MarkRow>((from, to) =>
+      supabase
+        .from("marks")
+        .select("id, assessment_id, student_id, score, attendance_status")
+        .in("assessment_id", slice)
+        .order("id")
+        .range(from, to)
+    );
+    for (const row of rows) {
       out.push({
-        markId: row.id as string,
-        assessmentId: row.assessment_id as string,
-        studentId: row.student_id as string,
+        markId: row.id,
+        assessmentId: row.assessment_id,
+        studentId: row.student_id,
         score: row.score === null ? null : Number(row.score),
-        attendanceStatus: row.attendance_status as ResultMark["attendanceStatus"],
+        attendanceStatus: row.attendance_status,
       });
     }
   }

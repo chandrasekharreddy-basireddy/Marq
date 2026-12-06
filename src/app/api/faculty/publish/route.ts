@@ -13,8 +13,18 @@ import {
   loadRoster,
 } from "@/lib/academics/offeringData";
 import { computeCourseResult, isTermFinal, summariseLockedTerm } from "@/lib/academics/results";
+import { fetchAllRows } from "@/lib/db/paged";
 
 export const maxDuration = 60;
+
+/** One locked `course_results` row, as the snapshot reads it back. */
+interface LockedResultRow {
+  student_id: string;
+  offering_id: string | null;
+  grade_points: number | string | null;
+  credits: number | string | null;
+  is_complete: boolean | null;
+}
 
 const schema = z.object({
   assessmentId: z.string().uuid(),
@@ -246,11 +256,19 @@ async function snapshotResults(offeringId: string, semester: string, actorId: st
       // semester, not just this offering — otherwise publishing one subject
       // overwrites the semester result with a single course.
       const studentIds = Array.from(byStudent.keys());
-      const { data: allLocked } = await supabase
-        .from("course_results")
-        .select("student_id, offering_id, pct, grade, grade_points, credits, is_complete, semester")
-        .in("student_id", studentIds)
-        .eq("semester", semester.trim());
+      // 400 students × 6 courses is 2400 locked rows; PostgREST returns 1000 and
+      // says nothing, so the missing courses made every term look unfinished and
+      // the SGPA stayed null. Page the read, ordered by the unique pair.
+      const allLocked = await fetchAllRows<LockedResultRow>((from, to) =>
+        supabase
+          .from("course_results")
+          .select("student_id, offering_id, pct, grade, grade_points, credits, is_complete, semester")
+          .in("student_id", studentIds)
+          .eq("semester", semester.trim())
+          .order("student_id")
+          .order("offering_id")
+          .range(from, to)
+      );
 
       // What the student is actually enrolled in for this term: a locked SGPA is
       // only final when it covers all of it.
@@ -259,27 +277,31 @@ async function snapshotResults(offeringId: string, semester: string, actorId: st
         .select("id")
         .eq("semester", semester.trim());
       const offeringIds = (semesterOfferings ?? []).map((o) => o.id as string);
-      const { data: enrolledRows } =
+      const enrolled =
         offeringIds.length > 0
-          ? await supabase
-              .from("enrollments")
-              .select("student_id, offering_id")
-              .in("student_id", studentIds)
-              .in("offering_id", offeringIds)
-          : { data: [] as { student_id: string; offering_id: string }[] };
-      const enrolled = (enrolledRows ?? []) as { student_id: string; offering_id: string }[];
+          ? await fetchAllRows<{ student_id: string; offering_id: string }>((from, to) =>
+              supabase
+                .from("enrollments")
+                .select("student_id, offering_id")
+                .in("student_id", studentIds)
+                .in("offering_id", offeringIds)
+                .order("student_id")
+                .order("offering_id")
+                .range(from, to)
+            )
+          : [];
 
       const semRows = Array.from(byStudent.entries()).map(([studentId, own]) => {
-        const list2 = (allLocked ?? []).filter((r) => r.student_id === studentId);
+        const list2 = allLocked.filter((r) => r.student_id === studentId);
         // The locked rows are the snapshot. They carry the grade points and
         // credits, so the SGPA is read off them directly: handing hollow
         // course shells to computeSemesterResults made it recompute each course
         // from an empty mark list, score it null, find nothing complete and
         // return a null SGPA — every term stayed open for good.
         const locked = (list2.length > 0 ? list2 : own).map((r) => ({
-          offeringId: (r.offering_id as string | undefined) ?? offeringId,
-          credits: (r.credits as number | string | null) ?? null,
-          gradePoints: (r.grade_points as number | string | null) ?? null,
+          offeringId: r.offering_id ?? offeringId,
+          credits: r.credits ?? null,
+          gradePoints: r.grade_points ?? null,
           isComplete: Boolean(r.is_complete),
         }));
         const summary = summariseLockedTerm(locked);

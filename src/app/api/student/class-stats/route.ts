@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getSupabaseAdmin } from "@/lib/db/supabase";
 import { requireRoles, jsonError } from "@/lib/auth/guard";
+import { fetchAllRows } from "@/lib/db/paged";
 import { computeAnonymousClassStats } from "@/lib/academics/gradeSimulator";
 import { resolveStudent } from "@/lib/academics/studentData";
 
@@ -19,12 +20,14 @@ export async function GET(req: NextRequest) {
   const student = await resolveStudent(supabase, guard.id, guard.email);
   if (!student) return jsonError("No student profile is linked to this account.", 404);
 
-  const { data: ownMarks } = await supabase
+  const { data: ownMarks, error: ownErr } = await supabase
     .from("marks")
     .select("assessment_id, score, attendance_status, assessments!inner(id, max_marks, status)")
     .eq("student_id", student.id)
     .eq("assessments.status", "published")
     .eq("assessments.show_class_stats", true);
+
+  if (ownErr) return jsonError("Could not load class statistics.", 500);
 
   const own = ((ownMarks ?? []) as unknown as Array<{
     assessment_id: string;
@@ -42,15 +45,27 @@ export async function GET(req: NextRequest) {
   const maxByAssessment = new Map<string, number>();
   for (const m of own) maxByAssessment.set(m.assessment_id, Number(m.assessments.max_marks));
 
-  const { data: allMarks } = await supabase
-    .from("marks")
-    .select("assessment_id, score, attendance_status")
-    .in("assessment_id", ids)
-    .eq("attendance_status", "present");
+  const allMarks: Array<{ id: string; assessment_id: string; score: number | null }> = [];
+  try {
+    for (let i = 0; i < ids.length; i += 100) {
+      const slice = ids.slice(i, i + 100);
+      const batch = await fetchAllRows<{ id: string; assessment_id: string; score: number | null }>((from, to) =>
+        supabase
+          .from("marks")
+          .select("id, assessment_id, score")
+          .in("assessment_id", slice)
+          .eq("attendance_status", "present")
+          .order("id")
+          .range(from, to)
+      );
+      allMarks.push(...batch);
+    }
+  } catch {
+    return jsonError("Could not load class statistics.", 500);
+  }
 
   const grouped = new Map<string, number[]>();
-  for (const row of allMarks ?? []) {
-    const r = row as { assessment_id: string; score: number | null };
+  for (const r of allMarks) {
     if (r.score === null) continue;
     const max = maxByAssessment.get(r.assessment_id) || 100;
     const pct = (Number(r.score) / max) * 100;

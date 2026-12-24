@@ -41,7 +41,7 @@ export async function GET(req: NextRequest, ctx: Ctx) {
   // with the check: without it every offering looked like the Dean's own.
   const access = await resolveOfferingAccess(
     guard.id,
-    guard.role as never,
+    guard.role,
     {
       id: offering.id,
       faculty_user_id: offering.facultyUserId,
@@ -61,15 +61,15 @@ export async function GET(req: NextRequest, ctx: Ctx) {
   const rows = buildResultCourses(offering, roster, assessments, marks, { publishedOnly: false });
 
   const header = [
-    `${offering.course.code} - ${offering.course.title}`,
-    `${offering.semester} | ${offering.sectionLabel} | ${roster.length} students`,
+    sanitiseCell(`${offering.course.code} - ${offering.course.title}`),
+    sanitiseCell(`${offering.semester} | ${offering.sectionLabel} | ${roster.length} students`),
   ];
   const columns = [
     "PRN",
     "Name",
     "Email",
     "Section",
-    ...assessments.map((a) => `${a.title} (${a.maxMarks})${a.status === "draft" ? " [draft]" : ""}`),
+    ...assessments.map((a) => sanitiseCell(`${a.title} (${a.maxMarks})${a.status === "draft" ? " [draft]" : ""}`)),
     "Total %",
     "Grade",
     "Status",
@@ -82,13 +82,16 @@ export async function GET(req: NextRequest, ctx: Ctx) {
       if (!mark || mark.attendanceStatus === "pending") return "";
       if (mark.attendanceStatus === "absent") return "AB";
       if (mark.attendanceStatus === "exempt") return "EX";
+      if (mark.attendanceStatus === "withheld") {
+        return mark.score !== null ? `${mark.score} [WH]` : "WH";
+      }
       return mark.score ?? "";
     });
     return [
       sanitiseCell(student.prn ?? ""),
       sanitiseCell(student.fullName),
       sanitiseCell(student.email ?? ""),
-      student.section ?? offering.sectionLabel,
+      sanitiseCell(student.section ?? offering.sectionLabel),
       ...cells,
       result.pct ?? "",
       result.grade ?? "",

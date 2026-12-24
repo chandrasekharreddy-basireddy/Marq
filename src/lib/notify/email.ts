@@ -15,6 +15,7 @@ export interface TransactionalEmail {
 
 export interface SendResult {
   ok: boolean;
+  deferred?: boolean;
   error?: string;
 }
 
@@ -79,7 +80,11 @@ export async function sendTransactionalEmail(email: TransactionalEmail): Promise
       .neq("template_type", "password_reset_otp")
       .gte("created_at", startOfDay.toISOString());
     if ((sentToday ?? 0) >= BULK_DAILY_CAP) {
-      return { ok: false, error: "Daily bulk-email allowance reached; the in-app notification still went out." };
+      return {
+        ok: false,
+        deferred: true,
+        error: "Daily bulk-email allowance reached; the in-app notification still went out.",
+      };
     }
   }
 

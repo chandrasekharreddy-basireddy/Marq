@@ -51,6 +51,7 @@ export function StudentPortal({ demoMode, userId }: StudentPortalProps) {
       offeringId: string;
       courseCode: string;
       courseTitle: string;
+      credits?: number;
       pct: number | null;
       assessedWeightPct: number;
       grade: string | null;
@@ -191,10 +192,25 @@ export function StudentPortal({ demoMode, userId }: StudentPortalProps) {
       ? Math.round((graded.reduce((acc, m) => acc + ((m.score ?? 0) / m.maxMarks) * 100, 0) / graded.length) * 10) / 10
       : 0;
 
+  const creditsByCode = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const c of courses) {
+      if (typeof c.credits === "number" && Number.isFinite(c.credits) && c.credits > 0) {
+        map.set(c.courseCode, c.credits);
+      }
+    }
+    return map;
+  }, [courses]);
+
   const simulations = useMemo(() => {
     const byCourse = new Map<string, { earnedWeight: number; completedWeight: number; credits: number }>();
     for (const m of marks) {
-      const cur = byCourse.get(m.courseCode) || { earnedWeight: 0, completedWeight: 0, credits: m.courseCode === "CS201" ? 2 : 4 };
+      const defaultCredits = demoMode && m.courseCode === "CS201" ? 2 : 4;
+      const cur = byCourse.get(m.courseCode) || {
+        earnedWeight: 0,
+        completedWeight: 0,
+        credits: creditsByCode.get(m.courseCode) ?? defaultCredits,
+      };
       const w = m.weightagePct > 0 ? m.weightagePct : 25;
       if (m.attendanceStatus === "present" && m.score !== null) {
         cur.earnedWeight += (m.score / m.maxMarks) * w;
@@ -213,10 +229,13 @@ export function StudentPortal({ demoMode, userId }: StudentPortalProps) {
         simulatedRemainingPct: simScores[courseCode] ?? 80,
       })
     );
-  }, [marks, simScores]);
+  }, [marks, simScores, creditsByCode, demoMode]);
 
   const projectedSgpa = computeSgpa(
-    simulations.map((s) => ({ credits: s.courseCode === "CS201" ? 2 : 4, points: s.grade.points }))
+    simulations.map((s) => ({
+      credits: creditsByCode.get(s.courseCode) ?? (demoMode && s.courseCode === "CS201" ? 2 : 4),
+      points: s.grade.points,
+    }))
   );
 
   const handleSignTranscript = async () => {

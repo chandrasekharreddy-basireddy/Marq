@@ -41,16 +41,23 @@ export async function POST(req: NextRequest) {
   }
 
   const email = domainCheck.normalizedEmail;
-  if (!(await checkRateLimit(`forgot:email:${email}`, 2, 300))) {
-    return NextResponse.json({ error: "Please wait 5 minutes before requesting another reset code." }, { status: 429 });
+  if (
+    !(await checkRateLimit(`forgot:email:${email}`, 2, 300)) ||
+    !(await checkRateLimit(`forgot:day:${email}`, 6, 86400))
+  ) {
+    return NextResponse.json({ error: "Please wait before requesting another reset code." }, { status: 429 });
   }
 
   const supabase = getSupabaseAdmin();
-  const { data: user } = await supabase
+  const { data: user, error: userErr } = await supabase
     .from("users")
     .select("id, full_name, is_active")
     .eq("email", email)
     .maybeSingle();
+
+  if (userErr) {
+    return NextResponse.json({ error: "Could not process password reset request." }, { status: 500 });
+  }
 
   // Always return generic success to prevent account enumeration
   if (user && user.is_active) {
@@ -63,21 +70,22 @@ export async function POST(req: NextRequest) {
 
     const otpCode = generateOtpCode();
     const otpHash = hashSecretToken(otpCode, "otp");
-    await supabase.from("auth_otps").insert({
+    const { error: otpInsErr } = await supabase.from("auth_otps").insert({
       email,
       purpose: "password_reset",
       otp_hash: otpHash,
       expires_at: new Date(Date.now() + 10 * 60 * 1000).toISOString(),
       ip_address: ip,
     });
-
-    await sendBrevoOtpEmail({
-      toEmail: email,
-      recipientName: user.full_name,
-      otpCode,
-      purpose: "password_reset",
-    });
-    await logSecurityEvent(user.id, "AUTH_PASSWORD_RESET_OTP_SENT", email, ip);
+    if (!otpInsErr) {
+      await sendBrevoOtpEmail({
+        toEmail: email,
+        recipientName: user.full_name,
+        otpCode,
+        purpose: "password_reset",
+      });
+      await logSecurityEvent(user.id, "AUTH_PASSWORD_RESET_OTP_SENT", email, ip);
+    }
   }
 
   return NextResponse.json({

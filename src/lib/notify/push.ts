@@ -56,24 +56,29 @@ export async function sendPushToSubscriptions(
   let sent = 0;
   const dead: string[] = [];
 
-  await Promise.all(
-    subscriptions.map(async (sub) => {
-      try {
-        await webpush.sendNotification(
-          { endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth_key } },
-          body,
-          { TTL: 60 * 60 * 24 }
-        );
-        sent++;
-      } catch (err) {
-        const status = (err as { statusCode?: number }).statusCode;
-        if (status === 404 || status === 410) dead.push(sub.id);
-      }
-    })
-  );
+  const PUSH_CONCURRENCY = 25;
+  for (let i = 0; i < subscriptions.length; i += PUSH_CONCURRENCY) {
+    const batch = subscriptions.slice(i, i + PUSH_CONCURRENCY);
+    await Promise.all(
+      batch.map(async (sub) => {
+        try {
+          await webpush.sendNotification(
+            { endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth_key } },
+            body,
+            { TTL: 60 * 60 * 24 }
+          );
+          sent++;
+        } catch (err) {
+          const status = (err as { statusCode?: number }).statusCode;
+          if (status === 404 || status === 410) dead.push(sub.id);
+        }
+      })
+    );
+  }
 
-  if (dead.length > 0) {
-    await supabase.from("push_subscriptions").delete().in("id", dead);
+  const DELETE_CHUNK = 100;
+  for (let i = 0; i < dead.length; i += DELETE_CHUNK) {
+    await supabase.from("push_subscriptions").delete().in("id", dead.slice(i, i + DELETE_CHUNK));
   }
   return { sent, removed: dead.length };
 }

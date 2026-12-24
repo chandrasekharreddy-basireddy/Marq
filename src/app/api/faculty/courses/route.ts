@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { getSessionUser } from "@/lib/auth/session";
 import { getSupabaseAdmin, isDemoMode } from "@/lib/db/supabase";
 import { DEMO_OFFERINGS, DEMO_RECHECKS } from "@/lib/demo/mockData";
-import { offeringIdsForUser } from "@/lib/auth/offeringAccess";
+import { offeringIdsForSchool, offeringIdsForUser } from "@/lib/auth/offeringAccess";
 import { isOversight } from "@/lib/auth/permissions";
 import { fetchAllRows } from "@/lib/db/paged";
 
@@ -57,6 +57,29 @@ function toOfferingRow(row: RawOffering, counts: Map<string, number>): OfferingR
   };
 }
 
+const OFFERING_SELECT =
+  "id, semester, section_label, section_kind, faculty_user_id, courses!inner(code, title, school_code), assessments(id, title, max_marks, status, published_at, recheck_closes_at)" as const;
+
+async function fetchOfferingsByIds(
+  supabase: ReturnType<typeof getSupabaseAdmin>,
+  ids: string[]
+): Promise<RawOffering[]> {
+  const rows: RawOffering[] = [];
+  for (let i = 0; i < ids.length; i += ID_CHUNK) {
+    const slice = ids.slice(i, i + ID_CHUNK);
+    const batch = await fetchAllRows<Record<string, unknown>>((from, to) =>
+      supabase
+        .from("course_offerings")
+        .select(OFFERING_SELECT)
+        .in("id", slice)
+        .order("id")
+        .range(from, to)
+    );
+    rows.push(...(batch as unknown as RawOffering[]));
+  }
+  return rows;
+}
+
 async function enrolmentCounts(
   supabase: ReturnType<typeof getSupabaseAdmin>,
   offeringIds: string[]
@@ -98,18 +121,36 @@ export async function GET() {
   }
 
   const supabase = getSupabaseAdmin();
-  const baseSelect =
-    "id, semester, section_label, section_kind, faculty_user_id, courses(code, title, school_code), assessments(id, title, max_marks, status, published_at, recheck_closes_at)";
 
-  // Admins and the exam cell see everything; a Dean sees their school.
+  // Admins and the exam cell see everything; a Dean sees only their own school (fail closed).
   if (isOversight(user.role)) {
-    let query = supabase.from("course_offerings").select(baseSelect);
-    if (user.role === "dean" && user.schoolCode) {
-      query = query.eq("courses.school_code", user.schoolCode);
+    let rows: RawOffering[];
+    try {
+      if (user.role === "dean") {
+        if (!user.schoolCode?.trim()) {
+          return NextResponse.json(
+            { offerings: [], scope: user.role },
+            { headers: { "Cache-Control": "no-store, private" } }
+          );
+        }
+        const schoolIds = await offeringIdsForSchool(user.schoolCode);
+        if (schoolIds.length === 0) {
+          return NextResponse.json(
+            { offerings: [], scope: user.role },
+            { headers: { "Cache-Control": "no-store, private" } }
+          );
+        }
+        rows = await fetchOfferingsByIds(supabase, schoolIds);
+      } else {
+        const raw = await fetchAllRows<Record<string, unknown>>((from, to) =>
+          supabase.from("course_offerings").select(OFFERING_SELECT).order("id").range(from, to)
+        );
+        rows = raw as unknown as RawOffering[];
+      }
+    } catch {
+      return NextResponse.json({ error: "Could not load course offerings." }, { status: 500 });
     }
-    const { data, error } = await query;
-    if (error) return NextResponse.json({ error: "Could not load course offerings." }, { status: 500 });
-    const rows = (data ?? []) as unknown as RawOffering[];
+
     let counts: Map<string, number>;
     try {
       counts = await enrolmentCounts(supabase, rows.map((o) => o.id));
@@ -123,20 +164,23 @@ export async function GET() {
   }
 
   // Faculty and TAs: owner, co-teacher and TA assignments all count.
-  const ids = await offeringIdsForUser(user.id, user.role as never);
+  let ids: string[] | null;
+  try {
+    ids = await offeringIdsForUser(user.id, user.role);
+  } catch {
+    return NextResponse.json({ error: "Could not load assigned offerings." }, { status: 500 });
+  }
   if (!ids || ids.length === 0) {
     return NextResponse.json({ offerings: [] }, { headers: { "Cache-Control": "no-store, private" } });
   }
 
-  const { data, error } = await supabase.from("course_offerings").select(baseSelect).in("id", ids);
-  if (error) return NextResponse.json({ error: "Could not load course offerings." }, { status: 500 });
-
-  const rows = (data ?? []) as unknown as RawOffering[];
+  let rows: RawOffering[];
   let counts: Map<string, number>;
   try {
+    rows = await fetchOfferingsByIds(supabase, ids);
     counts = await enrolmentCounts(supabase, rows.map((o) => o.id));
   } catch {
-    return NextResponse.json({ error: "Could not count enrolments." }, { status: 500 });
+    return NextResponse.json({ error: "Could not load course offerings." }, { status: 500 });
   }
 
   return NextResponse.json(

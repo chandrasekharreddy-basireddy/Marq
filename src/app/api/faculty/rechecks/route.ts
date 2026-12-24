@@ -34,21 +34,38 @@ export async function GET(req: NextRequest) {
     }
   }
 
-  let query = supabase
-    .from("recheck_tickets")
-    .select(
-      "id, reason, status, created_at, faculty_response, marks!inner(id, score, student_id, assessments!inner(id, title, offering_id, course_offerings!inner(id, section_label, courses!inner(code, title))), students!inner(full_name, prn))"
-    )
-    .in("status", ["open", "under_review"])
-    .order("created_at", { ascending: true })
-    .limit(100);
+  const selectCols =
+    "id, reason, status, created_at, faculty_response, marks!inner(id, score, student_id, assessments!inner(id, title, offering_id, course_offerings!inner(id, section_label, courses!inner(code, title))), students!inner(full_name, prn))";
 
+  let rawRows: Array<Record<string, unknown>> = [];
   if (offeringIds) {
-    query = query.in("marks.assessments.offering_id", offeringIds);
+    for (let i = 0; i < offeringIds.length; i += 100) {
+      const slice = offeringIds.slice(i, i + 100);
+      const { data, error } = await supabase
+        .from("recheck_tickets")
+        .select(selectCols)
+        .in("status", ["open", "under_review"])
+        .in("marks.assessments.offering_id", slice)
+        .order("created_at", { ascending: true })
+        .limit(100);
+      if (error) return jsonError("Could not load recheck tickets.", 500);
+      rawRows.push(...((data ?? []) as unknown as Array<Record<string, unknown>>));
+    }
+    rawRows = rawRows
+      .sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)))
+      .slice(0, 100);
+  } else {
+    const { data, error } = await supabase
+      .from("recheck_tickets")
+      .select(selectCols)
+      .in("status", ["open", "under_review"])
+      .order("created_at", { ascending: true })
+      .limit(100);
+    if (error) return jsonError("Could not load recheck tickets.", 500);
+    rawRows = (data ?? []) as unknown as Array<Record<string, unknown>>;
   }
 
-  const { data, error } = await query;
-  if (error) return jsonError("Could not load recheck tickets.", 500);
+  const data = rawRows;
 
   const tickets = (data ?? []).map((raw) => {
     const row = raw as unknown as {

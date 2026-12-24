@@ -23,16 +23,22 @@ export async function GET(req: NextRequest) {
   const student = await resolveStudent(supabase, guard.id, guard.email);
   if (!student) return jsonError("No student profile is linked to this account.", 404);
 
-  const courses = await loadStudentCourses(supabase, student.id);
+  let courses;
+  try {
+    courses = await loadStudentCourses(supabase, student.id);
+  } catch {
+    return jsonError("Could not load academic record.", 500);
+  }
   if (courses.length === 0) return jsonError("No published results yet.", 409);
 
-  const semesterParam = req.nextUrl.searchParams.get("semester");
+  const rawSemester = req.nextUrl.searchParams.get("semester");
+  const semesterParam = rawSemester ? rawSemester.trim().slice(0, 40) : null;
   const results = buildStudentResults(courses);
   const selected = semesterParam
     ? results.semesters.filter((s) => s.semester === semesterParam)
     : results.semesters;
 
-  if (selected.length === 0) return jsonError(`No results found for '${semesterParam}'.`, 404);
+  if (selected.length === 0) return jsonError("No results found for the requested semester.", 404);
 
   const issuedAt = new Date().toISOString();
   const token = signTranscriptPayload({
@@ -44,26 +50,32 @@ export async function GET(req: NextRequest) {
     cgpa: results.cgpa === null ? null : Math.round(results.cgpa * 100) / 100,
     meanAssessmentPct: null,
     issuedAt,
+    kind: semesterParam ? "gradecard" : "transcript",
+    creditsEarned: results.degreeAudit.totalCreditsEarned,
   });
 
   // A transcript that verifies against localhost is useless outside the dev box.
   const appUrl = process.env.APP_URL || `https://${process.env.VERCEL_URL ?? "marq.saiuniversity.edu.in"}`;
   const verifyUrl = `${appUrl.replace(/\/$/, "")}/verify?token=${encodeURIComponent(token)}`;
 
-  const blocks: PdfSemesterBlock[] = selected.map((semester) => ({
-    semester: semester.semester,
-    sgpa: semester.sgpa ?? semester.provisionalSgpa,
-    creditsEarned: semester.creditsEarned,
-    courses: semester.courses.map((course) => ({
-      code: course.courseCode,
-      title: course.courseTitle,
-      credits: course.credits,
-      grade: course.grade ?? "-",
-      points: course.gradePoints,
-      pct: course.pct,
-      status: course.isComplete ? "complete" : "in-progress",
-    })),
-  }));
+  const blocks: PdfSemesterBlock[] = selected.map((semester) => {
+    const allComplete = semester.courses.length > 0 && semester.courses.every((c) => c.isComplete);
+    return {
+      semester: semester.semester,
+      sgpa: allComplete ? semester.sgpa : semester.provisionalSgpa,
+      isProvisional: !allComplete,
+      creditsEarned: semester.creditsEarned,
+      courses: semester.courses.map((course) => ({
+        code: course.courseCode,
+        title: course.courseTitle,
+        credits: course.credits,
+        grade: course.grade ?? "-",
+        points: course.gradePoints,
+        pct: course.pct,
+        status: course.isComplete ? "complete" : "in-progress",
+      })),
+    };
+  });
 
   const pdf = await renderAcademicRecord({
     student: {

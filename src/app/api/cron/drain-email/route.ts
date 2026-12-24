@@ -52,7 +52,7 @@ export async function GET(req: NextRequest) {
   // student is never told. Delivery is at-least-once: a claim that died after
   // the provider accepted the mail may be sent twice, which is the side to err
   // on — the alternative is a student who is never told their marks are out.
-  const { data: stranded } = await supabase
+  const { data: stranded, error: strandedErr } = await supabase
     .from("email_queue")
     .select(SELECT_COLUMNS)
     .eq("status", "sending")
@@ -61,17 +61,22 @@ export async function GET(req: NextRequest) {
     .order("created_at")
     .limit(DRAIN_BATCH);
 
-  const { data: pending } = await supabase
+  const { data: pending, error: pendingErr } = await supabase
     .from("email_queue")
     .select(SELECT_COLUMNS)
     .eq("status", "pending")
     .order("created_at")
     .limit(Math.max(0, DRAIN_BATCH - (stranded?.length ?? 0)));
 
+  if (strandedErr || pendingErr) {
+    return NextResponse.json({ error: "Could not read email queue." }, { status: 500 });
+  }
+
   const batch = [...(stranded ?? []), ...(pending ?? [])];
 
   let sent = 0;
   let failed = 0;
+  let deferred = 0;
   let reclaimed = 0;
   let skipped = 0;
 
@@ -80,7 +85,8 @@ export async function GET(req: NextRequest) {
     // the next run picks them up — a claim would have stranded them.
     if (drainBudgetExhausted(startedAt, Date.now())) break;
 
-    const attempts = Number(row.attempts ?? 0) + 1;
+    const priorAttempts = Number(row.attempts ?? 0);
+    const attempts = priorAttempts + 1;
     const claimAt = new Date().toISOString();
 
     // Claim the row before sending. The attempt is counted here, so a run that
@@ -104,9 +110,6 @@ export async function GET(req: NextRequest) {
 
     const result = await sendTransactionalEmail({
       toEmail: row.to_email,
-      // The field is `recipientName`; sending `toName` through the old `as never`
-      // cast type-checked as nothing and reached Brevo undefined, so every drained
-      // email was addressed to the address itself.
       recipientName: row.to_name ?? undefined,
       templateType: row.template_type,
       subject: row.subject,
@@ -120,6 +123,19 @@ export async function GET(req: NextRequest) {
         .from("email_queue")
         .update({ status: "sent", sent_at: new Date().toISOString() })
         .eq("id", row.id);
+    } else if (result.deferred) {
+      // Daily cap reached: put the row back as pending without consuming an attempt.
+      deferred++;
+      await supabase
+        .from("email_queue")
+        .update({
+          status: "pending",
+          attempts: priorAttempts,
+          last_error: (result.error ?? "deferred").slice(0, 300),
+          claimed_at: null,
+        })
+        .eq("id", row.id);
+      break;
     } else {
       failed++;
       await supabase
@@ -133,15 +149,14 @@ export async function GET(req: NextRequest) {
     }
   }
 
-  // What is still queued after this batch, not `batch - sent - failed` (which is
-  // always zero: every row in the batch is counted one way or the other).
-  const { count: stillPending } = await supabase
+  // Count rows still waiting to be delivered (`pending` or in-flight/stalled `sending`).
+  const { count: stillQueued } = await supabase
     .from("email_queue")
     .select("id", { count: "exact", head: true })
-    .eq("status", "pending");
+    .in("status", ["pending", "sending"]);
 
   return NextResponse.json(
-    { ok: true, sent, failed, reclaimed, skipped, remaining: stillPending ?? 0, staleAfterMs: CLAIM_STALE_MS },
+    { ok: true, sent, failed, deferred, reclaimed, skipped, remaining: stillQueued ?? 0, staleAfterMs: CLAIM_STALE_MS },
     { headers: { "Cache-Control": "no-store, private" } }
   );
 }

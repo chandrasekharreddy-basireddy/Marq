@@ -41,20 +41,28 @@ export async function POST(req: NextRequest) {
   }
 
   const email = domainCheck.normalizedEmail;
-  // 60-second cooldown per email to protect Brevo daily quota
-  if (!(await checkRateLimit(`resend:cooldown:${email}`, 1, 60))) {
-    return NextResponse.json({ error: "Please wait 60 seconds before requesting another code." }, { status: 429 });
+  // 60-second cooldown and daily cap per email to protect Brevo daily quota
+  if (
+    !(await checkRateLimit(`resend:cooldown:${email}`, 1, 60)) ||
+    !(await checkRateLimit(`resend:day:${email}`, 10, 86400))
+  ) {
+    return NextResponse.json({ error: "Please wait before requesting another verification code." }, { status: 429 });
   }
 
   const supabase = getSupabaseAdmin();
-  const { data: user } = await supabase
+  const { data: user, error: userErr } = await supabase
     .from("users")
     .select("id, full_name, email_verified")
     .eq("email", email)
     .maybeSingle();
 
+  if (userErr) {
+    return NextResponse.json({ error: "Could not process verification resend." }, { status: 500 });
+  }
+
+  const genericMessage = "If an unverified account exists, a new code has been sent.";
   if (!user || user.email_verified) {
-    return NextResponse.json({ ok: true, message: "If an unverified account exists, a new code has been sent." });
+    return NextResponse.json({ ok: true, message: genericMessage });
   }
 
   await supabase
@@ -66,23 +74,23 @@ export async function POST(req: NextRequest) {
 
   const otpCode = generateOtpCode();
   const otpHash = hashSecretToken(otpCode, "otp");
-  await supabase.from("auth_otps").insert({
+  const { error: otpInsErr } = await supabase.from("auth_otps").insert({
     email,
     purpose: "signup_verify",
     otp_hash: otpHash,
     expires_at: new Date(Date.now() + 10 * 60 * 1000).toISOString(),
     ip_address: ip,
   });
+  if (otpInsErr) {
+    return NextResponse.json({ error: "Could not issue verification code. Please retry." }, { status: 500 });
+  }
 
-  const mailRes = await sendBrevoOtpEmail({
+  await sendBrevoOtpEmail({
     toEmail: email,
     recipientName: user.full_name,
     otpCode,
     purpose: "signup_verify",
   });
-  if (!mailRes.ok) {
-    return NextResponse.json({ error: mailRes.error }, { status: 502 });
-  }
 
-  return NextResponse.json({ ok: true, message: "A fresh 6-digit code has been sent to your Sai University email." });
+  return NextResponse.json({ ok: true, message: genericMessage });
 }

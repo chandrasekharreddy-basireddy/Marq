@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { checkRateLimit, getClientIp, getSessionUser, logSecurityEvent, verifyCsrfOrigin } from "@/lib/auth/session";
 import { getSupabaseAdmin, isDemoMode } from "@/lib/db/supabase";
+import { resolveStudent } from "@/lib/academics/studentData";
 
 const recheckSchema = z.object({
   markId: z.string().uuid(),
@@ -17,7 +18,10 @@ export async function POST(req: NextRequest) {
   }
 
   const user = await getSessionUser();
-  if (!user || user.role !== "student") {
+  if (!user) {
+    return NextResponse.json({ error: "Authentication required." }, { status: 401 });
+  }
+  if (user.role !== "student") {
     return NextResponse.json({ error: "Student authentication required." }, { status: 403 });
   }
 
@@ -33,44 +37,28 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Provide a valid mark reference and a reason (10–1000 characters)." }, { status: 400 });
   }
 
-  // One open ticket per mark, and no flood: a student cannot fill a faculty
-  // queue with the same complaint twenty times.
   if (!(await checkRateLimit(`recheck:${user.id}`, 5, 3600))) {
     return NextResponse.json({ error: "Too many recheck requests. Try again in an hour." }, { status: 429 });
   }
 
   const supabase = getSupabaseAdmin();
-
-  // Resolve the student before any per-student limit runs. The email fallback
-  // used to sit after the cap, so a student row not yet linked to a user
-  // skipped the check entirely and could open unlimited tickets.
-  let { data: student } = await supabase
-    .from("students")
-    .select("id")
-    .eq("user_id", user.id)
-    .maybeSingle();
-
-  if (!student) {
-    const byEmail = await supabase
-      .from("students")
-      .select("id")
-      .eq("email", user.email.toLowerCase())
-      .maybeSingle();
-    student = byEmail.data;
-  }
-
+  const student = await resolveStudent(supabase, user.id, user.email);
   if (!student) {
     return NextResponse.json({ error: "Student profile not linked." }, { status: 404 });
   }
 
   // One open ticket per mark, and no flood: a student cannot fill a faculty
   // queue with the same complaint twenty times.
-  const { data: open } = await supabase
+  const { data: open, error: openErr } = await supabase
     .from("recheck_tickets")
     .select("id, mark_id, status")
     .eq("student_id", student.id)
     .in("status", ["open", "under_review"])
     .limit(20);
+
+  if (openErr) {
+    return NextResponse.json({ error: "Could not check existing recheck requests." }, { status: 500 });
+  }
 
   if ((open ?? []).some((t) => t.mark_id === parsed.data.markId)) {
     return NextResponse.json(
@@ -86,7 +74,7 @@ export async function POST(req: NextRequest) {
   }
 
   // SECURITY (IDOR + Draft Prevention): Verify mark belongs to THIS student AND is published
-  const { data: markRow } = await supabase
+  const { data: markRow, error: markErr } = await supabase
     .from("marks")
     .select("id, assessments!inner(status, recheck_closes_at, course_offerings!inner(semester))")
     .eq("id", parsed.data.markId)
@@ -94,6 +82,9 @@ export async function POST(req: NextRequest) {
     .eq("assessments.status", "published")
     .maybeSingle();
 
+  if (markErr) {
+    return NextResponse.json({ error: "Could not verify mark record." }, { status: 500 });
+  }
   if (!markRow) {
     return NextResponse.json({ error: "Published mark record not found." }, { status: 404 });
   }
@@ -102,7 +93,14 @@ export async function POST(req: NextRequest) {
     course_offerings: { semester: string };
   };
   const semName = markAssessment.course_offerings.semester;
-  const { data: semRow } = await supabase.from("semesters").select("is_locked").eq("name", semName.trim()).maybeSingle();
+  const { data: semRow, error: semErr } = await supabase
+    .from("semesters")
+    .select("is_locked")
+    .eq("name", semName.trim())
+    .maybeSingle();
+  if (semErr) {
+    return NextResponse.json({ error: "Could not check semester lock status." }, { status: 500 });
+  }
   if (semRow?.is_locked) {
     return NextResponse.json({ error: `Semester '${semName}' is frozen. Recheck requests are closed.` }, { status: 423 });
   }

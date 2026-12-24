@@ -172,15 +172,17 @@ function computeGroupedResult(course: ResultCourse): {
   gradedAssessments: number;
   isComplete: boolean;
   hasWithheld: boolean;
+  hasAnyGroup: boolean;
 } {
   const groups = new Map<string, ResultMark[]>();
+  let hasUngrouped = false;
   for (const mark of course.marks) {
-    // EXEMPT work is not graded and must not count against the student. The flat
-    // path drops it before scoring; this path used to keep it, so a group holding
-    // one exempt assessment could never satisfy "every mark in the group graded",
-    // and the course never earned grade points — no SGPA, permanently.
+    // EXEMPT work is not graded and must not count against the student.
     if (mark.attendanceStatus === "exempt") continue;
-    if (!mark.groupId) continue;
+    if (!mark.groupId) {
+      hasUngrouped = true;
+      continue;
+    }
     const list = groups.get(mark.groupId) ?? [];
     list.push(mark);
     groups.set(mark.groupId, list);
@@ -194,6 +196,7 @@ function computeGroupedResult(course: ResultCourse): {
     gradedAssessments: 0,
     isComplete: false,
     hasWithheld: false,
+    hasAnyGroup: false,
   };
   if (groups.size === 0) return empty;
 
@@ -201,7 +204,9 @@ function computeGroupedResult(course: ResultCourse): {
   let totalWeight = 0;
   let assessedWeight = 0;
   let gradedCount = 0;
-  let complete = true;
+  // A course mixing grouped and ungrouped non-exempt assessments cannot be called
+  // complete from the grouped subset alone.
+  let complete = !hasUngrouped;
   let hasWithheld = false;
 
   for (const [, marks] of groups) {
@@ -215,9 +220,16 @@ function computeGroupedResult(course: ResultCourse): {
     totalWeight += weight;
 
     const graded = marks
-      .filter((m) => m.attendanceStatus === "present" || m.attendanceStatus === "absent")
+      .filter(
+        (m) =>
+          m.attendanceStatus === "absent" ||
+          (m.attendanceStatus === "present" && typeof m.score === "number")
+      )
       .map((m) => ({
-        pct: m.attendanceStatus === "absent" ? 0 : (Math.max(0, Math.min(m.score ?? 0, m.maxMarks)) / (m.maxMarks || 100)) * 100,
+        pct:
+          m.attendanceStatus === "absent"
+            ? 0
+            : (Math.max(0, Math.min(m.score as number, m.maxMarks)) / (m.maxMarks || 100)) * 100,
         mark: m,
       }));
     if (marks.some((m) => m.attendanceStatus === "withheld")) hasWithheld = true;
@@ -243,7 +255,7 @@ function computeGroupedResult(course: ResultCourse): {
     weighted += (groupPct * weight) / 100;
   }
 
-  const pct = totalWeight > 0 ? round2((weighted / totalWeight) * 100) : null;
+  const pct = totalWeight > 0 && gradedCount > 0 ? round2((weighted / totalWeight) * 100) : null;
   return {
     pct,
     // How much of the course has been assessed so far: 15% after the quizzes,
@@ -255,6 +267,7 @@ function computeGroupedResult(course: ResultCourse): {
     gradedAssessments: gradedCount,
     isComplete: complete && !hasWithheld && totalWeight >= 99.99,
     hasWithheld,
+    hasAnyGroup: true,
   };
 }
 
@@ -278,8 +291,8 @@ export function computeCourseResult(course: ResultCourse): CourseResult {
 
   // A course with a weighted plan is scored by group, not by raw maxima.
   const grouped = computeGroupedResult(course);
-  if (grouped.pct !== null) {
-    const grade = grouped.hasWithheld ? "I" : gradeFor(grouped.pct, cutoffs);
+  if (grouped.hasAnyGroup) {
+    const grade = grouped.hasWithheld ? "I" : grouped.pct === null ? null : gradeFor(grouped.pct, cutoffs);
     // The cutoff map holds percentages (90 for O), not points (10 for O). Reading
     // points from it made every SGPA and CGPA 40-90 on a 10-point scale.
     const points = grade ? OFFICIAL_GRADE_POINTS[grade] : undefined;

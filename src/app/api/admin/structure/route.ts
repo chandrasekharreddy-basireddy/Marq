@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
-import { getSessionUser, verifyCsrfOrigin } from "@/lib/auth/session";
+import { getClientIp, getSessionUser, logSecurityEvent, verifyCsrfOrigin } from "@/lib/auth/session";
 import { getSupabaseAdmin } from "@/lib/db/supabase";
 
 export const dynamic = "force-dynamic";
@@ -139,12 +139,20 @@ export async function GET() {
   }
 
   const supabase = getSupabaseAdmin();
-  const [{ data: schools }, { data: departments }, { data: sections }, { data: semesters }] = await Promise.all([
+  const [
+    { data: schools, error: schoolsErr },
+    { data: departments, error: deptErr },
+    { data: sections, error: secErr },
+    { data: semesters, error: semErr },
+  ] = await Promise.all([
     supabase.from("schools").select("code, name, email_subdomain").order("code"),
     supabase.from("departments").select("id, school_code, code, name").order("code"),
     supabase.from("sections").select("id, department_id, label, strength").order("label"),
     supabase.from("semesters").select("name, is_locked").order("name"),
   ]);
+  if (schoolsErr || deptErr || secErr || semErr) {
+    return NextResponse.json({ error: "Could not load institution structure." }, { status: 500 });
+  }
 
   return NextResponse.json(
     {
@@ -168,18 +176,42 @@ export async function DELETE(req: NextRequest) {
   }
 
   const kind = req.nextUrl.searchParams.get("kind");
-  const id = req.nextUrl.searchParams.get("id") ?? "";
+  const id = (req.nextUrl.searchParams.get("id") ?? "").trim();
   const supabase = getSupabaseAdmin();
 
+  let delError: { message?: string } | null = null;
+  let target = id;
   if (kind === "school") {
-    await supabase.from("schools").delete().eq("code", id.toUpperCase());
+    if (!id || id.length > 16) {
+      return NextResponse.json({ error: "Valid school code required." }, { status: 400 });
+    }
+    target = id.toUpperCase();
+    const { error } = await supabase.from("schools").delete().eq("code", target);
+    delError = error;
   } else if (kind === "department") {
-    await supabase.from("departments").delete().eq("id", id);
+    if (!z.string().uuid().safeParse(id).success) {
+      return NextResponse.json({ error: "Valid department id required." }, { status: 400 });
+    }
+    const { error } = await supabase.from("departments").delete().eq("id", id);
+    delError = error;
   } else if (kind === "section") {
-    await supabase.from("sections").delete().eq("id", id);
+    if (!z.string().uuid().safeParse(id).success) {
+      return NextResponse.json({ error: "Valid section id required." }, { status: 400 });
+    }
+    const { error } = await supabase.from("sections").delete().eq("id", id);
+    delError = error;
   } else {
     return NextResponse.json({ error: "Unknown structure kind." }, { status: 400 });
   }
+
+  if (delError) {
+    return NextResponse.json({ error: `Could not remove ${kind}.` }, { status: 500 });
+  }
+
+  await logSecurityEvent(user.id, "STRUCTURE_DELETED", `${kind}:${target}`, getClientIp(req), {
+    kind,
+    target,
+  });
 
   return NextResponse.json({ ok: true });
 }

@@ -15,16 +15,15 @@ export async function GET() {
     db = "unreachable";
   }
 
+  const demo = isDemoMode();
+  const healthy = demo || db === "ok";
   return NextResponse.json(
     {
-      status: "ok",
+      status: healthy ? "ok" : "degraded",
       service: "marq-saiu-portal",
-      mode: isDemoMode() ? "demo" : "production",
       build: stamp,
-      // Whether the database is reachable is an operational detail, not public.
-      ok: db === "ok",
       timestamp: new Date().toISOString(),
     },
-    { headers: { "Cache-Control": "no-store" } }
+    { status: healthy ? 200 : 503, headers: { "Cache-Control": "no-store, private" } }
   );
 }

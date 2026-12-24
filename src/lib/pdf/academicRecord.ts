@@ -20,6 +20,7 @@ export interface PdfCourseRow {
 export interface PdfSemesterBlock {
   semester: string;
   sgpa: number | null;
+  isProvisional?: boolean;
   creditsEarned: number;
   courses: PdfCourseRow[];
 }
@@ -101,9 +102,10 @@ export async function renderAcademicRecord(input: AcademicRecordInput): Promise<
     }
 
     doc.fillColor(ACCENT).font("Helvetica-Bold").fontSize(10).text(block.semester.toUpperCase(), left, y);
+    const sgpaLabel = block.isProvisional ? "Provisional SGPA" : "SGPA";
     doc.font("Helvetica").fontSize(8).fillColor(MUTED).text(
-      `SGPA ${fmt(block.sgpa)}   |   Credits earned ${fmt(block.creditsEarned, 1)}`,
-      left + 240,
+      `${sgpaLabel} ${fmt(block.sgpa)}   |   Credits earned ${fmt(block.creditsEarned, 1)}`,
+      left + 210,
       y + 1
     );
     y += 16;
@@ -140,7 +142,7 @@ export async function renderAcademicRecord(input: AcademicRecordInput): Promise<
   }
 
   // Summary
-  if (y > 690) {
+  if (y > 650) {
     doc.addPage();
     y = 56;
   }
@@ -160,21 +162,20 @@ export async function renderAcademicRecord(input: AcademicRecordInput): Promise<
     { width }
   );
 
-  // Verification footer. Kept above the bottom margin: pdfkit silently pushes
-  // text past maxY onto a new page, which is how a URL goes missing.
+  // Verification footer with room for wrapped signed URLs above the A4 margin.
   if (y > 660) {
     doc.addPage();
     y = 56;
   }
-  const footerY = 748;
-  doc.moveTo(left, footerY - 12).lineTo(right, footerY - 12).strokeColor(LINE).stroke();
+  const footerY = 710;
+  doc.moveTo(left, footerY - 10).lineTo(right, footerY - 10).strokeColor(LINE).stroke();
   doc.fillColor(MUTED).font("Helvetica").fontSize(7.5).text(
     "Digitally signed. Verify this document at the URL below; any alteration breaks the signature.",
     left,
-    footerY - 6,
+    footerY - 4,
     { width }
   );
-  doc.fillColor(ACCENT).fontSize(7).text(input.verifyUrl, left, footerY + 6, { width });
+  doc.fillColor(ACCENT).fontSize(6.5).text(input.verifyUrl, left, footerY + 8, { width, lineGap: 1.5 });
 
   doc.end();
   return finished;

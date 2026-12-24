@@ -56,5 +56,5 @@ export async function fetchAllRows<T>(
     // Fewer rows than the window asked for: that was the last page.
     if (batch.length < pageSize) return rows;
   }
-  return rows;
+  throw new Error("Result set exceeded maximum page limit.");
 }

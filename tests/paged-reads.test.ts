@@ -65,11 +65,14 @@ test("H-40 a server that ignores the window cannot spin forever", async () => {
   // Every request answers with a full page of the same 1000 rows.
   const page = Array.from({ length: 1000 }, (_, i) => ({ id: i }));
   let calls = 0;
-  const rows = await fetchAllRows<{ id: number }>(() => {
-    calls++;
-    return Promise.resolve({ data: page, error: null });
-  });
+  await assert.rejects(
+    () =>
+      fetchAllRows<{ id: number }>(() => {
+        calls++;
+        return Promise.resolve({ data: page, error: null });
+      }),
+    /maximum page limit/i
+  );
 
   assert.equal(calls, MAX_PAGES);
-  assert.equal(rows.length, MAX_PAGES * 1000);
 });

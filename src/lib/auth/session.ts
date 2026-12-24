@@ -171,19 +171,25 @@ export async function revokeCurrentSession(): Promise<void> {
   if (!rawToken) return;
   const tokenHash = hashSecretToken(rawToken, "session");
   const supabase = getSupabaseAdmin();
-  await supabase
+  const { error } = await supabase
     .from("user_sessions")
     .update({ revoked_at: new Date().toISOString() })
     .eq("token_hash", tokenHash);
+  if (error) {
+    throw new Error("Failed to revoke current session.");
+  }
 }
 
 export async function revokeAllUserSessions(userId: string): Promise<void> {
   const supabase = getSupabaseAdmin();
-  await supabase
+  const { error } = await supabase
     .from("user_sessions")
     .update({ revoked_at: new Date().toISOString() })
     .eq("user_id", userId)
     .is("revoked_at", null);
+  if (error) {
+    throw new Error("Failed to revoke user sessions.");
+  }
 }
 
 export async function logSecurityEvent(

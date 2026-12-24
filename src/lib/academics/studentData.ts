@@ -1,4 +1,5 @@
 import { getSupabaseAdmin } from "@/lib/db/supabase";
+import { fetchAllRows } from "@/lib/db/paged";
 import type { ResultCourse, ResultMark } from "@/lib/academics/results";
 import type { CourseType } from "@/lib/academics/results";
 import { attachPendingAssessments } from "@/lib/academics/results";
@@ -15,7 +16,7 @@ export interface StudentIdentity {
   email: string | null;
 }
 
-/** Resolves the students row for the signed-in user (by user_id, then email). */
+/** Resolves the students row for the signed-in user (by user_id, then unclaimed email). */
 export async function resolveStudent(
   supabase: Supabase,
   userId: string,
@@ -33,7 +34,7 @@ export async function resolveStudent(
       await supabase
         .from("students")
         .select("id, prn, provisional_no, application_no, full_name, school_code, email")
-        .eq("email", email.toLowerCase())
+        .eq("email", email.trim().toLowerCase())
         .is("user_id", null)
         .maybeSingle()
     ).data;
@@ -61,14 +62,16 @@ export async function loadStudentCourses(
   supabase: Supabase,
   studentId: string
 ): Promise<ResultCourse[]> {
-  const { data, error } = await supabase
-    .from("marks")
-    .select(
-      "score, attendance_status, assessments!inner(id, title, max_marks, weightage_pct, status, group_id, assessment_groups(name, weight_pct, best_of_n), course_offerings!inner(id, semester, section_label, courses!inner(code, title, credits, course_type, school_code)))"
-    )
-    .eq("student_id", studentId);
-
-  if (error || !data) return [];
+  const data = await fetchAllRows<Record<string, unknown>>((from, to) =>
+    supabase
+      .from("marks")
+      .select(
+        "id, score, attendance_status, assessments!inner(id, title, max_marks, weightage_pct, status, group_id, assessment_groups(name, weight_pct, best_of_n), course_offerings!inner(id, semester, section_label, courses!inner(code, title, credits, course_type, school_code)))"
+      )
+      .eq("student_id", studentId)
+      .order("id")
+      .range(from, to)
+  );
 
   const byOffering = new Map<string, ResultCourse>();
   for (const raw of data) {
@@ -99,22 +102,17 @@ export async function loadStudentCourses(
     const status: ResultMark["attendanceStatus"] = published ? row.attendance_status : "pending";
     const mark: ResultMark = {
       assessmentId: row.assessments.id,
-      assessmentTitle: row.assessments.title,
+      assessmentTitle: published ? row.assessments.title : "Upcoming assessment",
       maxMarks: Number(row.assessments.max_marks),
       weightagePct: Number(row.assessments.weightage_pct),
-      // Never let a draft score reach the client, but keep the weight so the
-      // course cannot be called complete while marks are still outstanding.
-      // A withheld score is masked for the same reason: this loader feeds
-      // /api/student/summary and the transcript PDF as well as /marks, so
-      // carrying the number here handed back what H-05 hid on /marks.
+      // Never let a draft score or withheld score reach the client, while keeping
+      // the weight open so the course cannot be called complete early.
       score: published && status !== "withheld" && row.score !== null ? Number(row.score) : null,
       attendanceStatus: status,
       groupId: row.assessments.group_id ?? null,
-      groupName: (row.assessments as { assessment_groups?: { name?: string } | null }).assessment_groups?.name ?? null,
-      groupWeightPct:
-        Number((row.assessments as { assessment_groups?: { weight_pct?: number } | null }).assessment_groups?.weight_pct ?? 0) || null,
-      groupBestOf:
-        (row.assessments as { assessment_groups?: { best_of_n?: number | null } | null }).assessment_groups?.best_of_n ?? null,
+      groupName: row.assessments.assessment_groups?.name ?? null,
+      groupWeightPct: Number(row.assessments.assessment_groups?.weight_pct ?? 0) || null,
+      groupBestOf: row.assessments.assessment_groups?.best_of_n ?? null,
     };
 
     if (existing) {
@@ -137,24 +135,31 @@ export async function loadStudentCourses(
   /**
    * The rest of each offering's plan, as pending marks.
    *
-   * The query above is driven by `marks`, so an assessment nobody has uploaded
-   * a cell for has no row to travel on and disappeared from the course. What
-   * was left became the whole denominator: one quiz of four graded read as a
-   * complete course, earned a grade, and entered the SGPA. Every assessment of
-   * every offering the student holds marks for is attached here instead.
+   * Propagate errors instead of silently ignoring them: omitting the rest of
+   * the plan would let a course with one published quiz appear complete.
    */
   const offeringIds = Array.from(byOffering.keys());
   if (offeringIds.length > 0) {
-    const { data: planRows } = await supabase
-      .from("assessments")
-      .select("id, title, max_marks, weightage_pct, offering_id, group_id, assessment_groups(name, weight_pct, best_of_n)")
-      .in("offering_id", offeringIds);
+    const planRows: Array<Record<string, unknown>> = [];
+    for (let i = 0; i < offeringIds.length; i += 100) {
+      const slice = offeringIds.slice(i, i + 100);
+      const batch = await fetchAllRows<Record<string, unknown>>((from, to) =>
+        supabase
+          .from("assessments")
+          .select("id, title, status, max_marks, weightage_pct, offering_id, group_id, assessment_groups(name, weight_pct, best_of_n)")
+          .in("offering_id", slice)
+          .order("id")
+          .range(from, to)
+      );
+      planRows.push(...batch);
+    }
 
     const planByOffering = new Map<string, ResultMark[]>();
-    for (const raw of planRows ?? []) {
+    for (const raw of planRows) {
       const row = raw as unknown as {
         id: string;
         title: string;
+        status: string;
         max_marks: number;
         weightage_pct: number;
         offering_id: string;
@@ -164,7 +169,7 @@ export async function loadStudentCourses(
       const groupWeight = row.assessment_groups?.weight_pct;
       const planMark: ResultMark = {
         assessmentId: row.id,
-        assessmentTitle: row.title,
+        assessmentTitle: row.status === "published" ? row.title : "Upcoming assessment",
         maxMarks: Number(row.max_marks),
         weightagePct: Number(row.weightage_pct),
         score: null,

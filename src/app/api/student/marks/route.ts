@@ -9,11 +9,14 @@ export const dynamic = "force-dynamic";
 
 export async function GET() {
   if (isDemoMode()) {
-    return NextResponse.json({
-      student: DEMO_USERS.student,
-      marks: DEMO_MARKS.filter((m) => m.status === "published"),
-      rechecks: DEMO_RECHECKS,
-    });
+    return NextResponse.json(
+      {
+        student: DEMO_USERS.student,
+        marks: DEMO_MARKS.filter((m) => m.status === "published"),
+        rechecks: DEMO_RECHECKS,
+      },
+      { headers: { "Cache-Control": "no-store, private" } }
+    );
   }
 
   const user = await getSessionUser();
@@ -29,18 +32,26 @@ export async function GET() {
     "id, full_name, email, school_code, batch_year, application_no, provisional_no, prn, theory_section, lab_section, eta_group";
 
   // Safe parameterized lookup (no .or() string interpolation)
-  let { data: student } = await supabase
+  let { data: student, error: studErr } = await supabase
     .from("students")
     .select(cols)
     .eq("user_id", user.id)
     .maybeSingle();
 
+  if (studErr) {
+    return NextResponse.json({ error: "Could not load student profile." }, { status: 500 });
+  }
+
   if (!student) {
     const byEmail = await supabase
       .from("students")
       .select(cols)
-      .eq("email", user.email)
+      .eq("email", user.email.trim().toLowerCase())
+      .is("user_id", null)
       .maybeSingle();
+    if (byEmail.error) {
+      return NextResponse.json({ error: "Could not load student profile." }, { status: 500 });
+    }
     student = byEmail.data;
   }
 

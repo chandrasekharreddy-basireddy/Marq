@@ -3,7 +3,7 @@ import { getSessionUser, verifyCsrfOrigin } from "@/lib/auth/session";
 import { signTranscriptPayload } from "@/lib/auth/transcriptToken";
 import { getSupabaseAdmin, isDemoMode } from "@/lib/db/supabase";
 import { buildStudentResults } from "@/lib/academics/results";
-import { loadStudentCourses } from "@/lib/academics/studentData";
+import { loadStudentCourses, resolveStudent } from "@/lib/academics/studentData";
 import { DEMO_MARKS, DEMO_USERS } from "@/lib/demo/mockData";
 
 export async function POST(req: NextRequest) {
@@ -34,73 +34,54 @@ export async function POST(req: NextRequest) {
   }
 
   const user = await getSessionUser();
-  if (!user || user.role !== "student") {
+  if (!user) {
+    return NextResponse.json({ error: "Authentication required." }, { status: 401 });
+  }
+  if (user.role !== "student") {
     return NextResponse.json({ error: "Student authentication required." }, { status: 403 });
   }
 
-  // SECURITY FIX (Multi-Agent Audit Critical #1): Compute metrics strictly from Supabase DB
   const supabase = getSupabaseAdmin();
-  let { data: student } = await supabase
-    .from("students")
-    .select("id, prn, full_name, school_code")
-    .eq("user_id", user.id)
-    .maybeSingle();
-
-  if (!student) {
-    const byEmail = await supabase
-      .from("students")
-      .select("id, prn, full_name, school_code")
-      .eq("email", user.email)
-      .maybeSingle();
-    student = byEmail.data;
-  }
-
+  const student = await resolveStudent(supabase, user.id, user.email);
   if (!student) {
     return NextResponse.json({ error: "Student profile not linked." }, { status: 404 });
   }
 
-  const { data: markRows, error } = await supabase
-    .from("marks")
-    .select("score, attendance_status, assessments!inner(max_marks, status)")
-    .eq("student_id", student.id)
-    .eq("assessments.status", "published");
-
-  if (error) {
+  let courses;
+  try {
+    courses = await loadStudentCourses(supabase, student.id);
+  } catch {
     return NextResponse.json({ error: "Could not compute verified transcript." }, { status: 500 });
   }
 
-  const scored = (markRows ?? []).filter(
-    (r) => r.attendance_status === "present" && typeof r.score === "number"
-  );
-  const avg =
-    scored.length > 0
-      ? Math.round(
-          (scored.reduce((sum, r) => {
-            const max = Number((r.assessments as unknown as { max_marks: number }).max_marks) || 1;
-            return sum + (Number(r.score) / max) * 100;
-          }, 0) /
-            scored.length) *
-            10
-        ) / 10
-      : 0;
-
   // The term the token names has to be the student's own, newest first — the
   // same ordering the results screen and the PDF use.
-  const results = buildStudentResults(await loadStudentCourses(supabase, student.id));
-  const latestSemester = results.semesters[0]?.semester;
-  if (!latestSemester) {
+  const results = buildStudentResults(courses);
+  const latestSem = results.semesters[0];
+  if (!latestSem) {
     return NextResponse.json({ error: "No published results yet." }, { status: 409 });
   }
 
+  // Compute published assessment count and mean percentage strictly from the
+  // latest semester's present, non-withheld marks so the count matches the term.
+  const scoredInLatest = latestSem.courses
+    .flatMap((c) => c.marks)
+    .filter((m) => m.attendanceStatus === "present" && typeof m.score === "number" && m.maxMarks > 0);
+  const avg =
+    scoredInLatest.length > 0
+      ? Math.round(
+          (scoredInLatest.reduce((sum, m) => sum + ((m.score as number) / m.maxMarks) * 100, 0) /
+            scoredInLatest.length) *
+            10
+        ) / 10
+      : null;
+
   const token = signTranscriptPayload({
     prn: student.prn || user.email,
-    studentName: student.full_name,
-    schoolCode: student.school_code || user.schoolCode || "SaiU",
-    // The term and the CGPA come from the student's own published results. A
-    // hardcoded "Fall 2026" stamped every transcript with a term the student
-    // may never have taken, and a null cgpa left /verify with nothing to show.
-    semester: latestSemester,
-    publishedCount: scored.length,
+    studentName: student.fullName,
+    schoolCode: student.schoolCode || user.schoolCode || "SaiU",
+    semester: latestSem.semester,
+    publishedCount: scoredInLatest.length,
     cgpa: results.cgpa === null ? null : Math.round(results.cgpa * 100) / 100,
     meanAssessmentPct: avg,
     issuedAt: new Date().toISOString(),

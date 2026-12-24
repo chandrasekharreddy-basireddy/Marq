@@ -66,6 +66,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: OTP_CHECK_FAILED_MESSAGE }, { status: 500 });
   }
   if (otpStep === "invalid_code") {
+    await logSecurityEvent(null, "AUTH_RESET_OTP_INVALID", email, ip);
     return NextResponse.json({ error: "Invalid or expired reset code." }, { status: 400 });
   }
 
@@ -80,6 +81,7 @@ export async function POST(req: NextRequest) {
       updated_at: new Date().toISOString(),
     })
     .eq("email", email)
+    .eq("is_active", true)
     .select("id")
     .maybeSingle();
 
@@ -89,7 +91,11 @@ export async function POST(req: NextRequest) {
   }
 
   // SECURITY: Revoke all existing sessions on password reset
-  await revokeAllUserSessions(write.userId);
+  try {
+    await revokeAllUserSessions(write.userId);
+  } catch (err) {
+    console.error("Failed to revoke sessions after password reset", write.userId, err);
+  }
   await logSecurityEvent(write.userId, "AUTH_PASSWORD_RESET_COMPLETED", email, ip);
 
   return NextResponse.json({ ok: true, message: "Password updated and all previous sessions signed out. You can now log in." });

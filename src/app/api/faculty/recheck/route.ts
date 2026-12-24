@@ -23,7 +23,10 @@ export async function POST(req: NextRequest) {
   }
 
   const user = await getSessionUser();
-  if (!user || (user.role !== "faculty" && user.role !== "admin")) {
+  if (!user) {
+    return NextResponse.json({ error: "Authentication required." }, { status: 401 });
+  }
+  if (user.role !== "faculty" && user.role !== "admin") {
     return NextResponse.json({ error: "Faculty or Admin access required." }, { status: 403 });
   }
 
@@ -40,12 +43,15 @@ export async function POST(req: NextRequest) {
   }
 
   const supabase = getSupabaseAdmin();
-  const { data: ticket } = await supabase
+  const { data: ticket, error: ticketReadErr } = await supabase
     .from("recheck_tickets")
-    .select("id, status, mark_id, student_id, marks!inner(id, score, assessments!inner(id, title, max_marks, course_offerings!inner(id, faculty_user_id, semester, courses!inner(code, title))))")
+    .select("id, status, mark_id, student_id, marks!inner(id, score, assessments!inner(id, title, max_marks, course_offerings!inner(id, faculty_user_id, semester, courses!inner(code, title, school_code))))")
     .eq("id", parsed.data.ticketId)
     .maybeSingle();
 
+  if (ticketReadErr) {
+    return NextResponse.json({ error: "Could not load recheck ticket." }, { status: 500 });
+  }
   if (!ticket) {
     return NextResponse.json({ error: "Recheck ticket not found." }, { status: 404 });
   }
@@ -53,28 +59,37 @@ export async function POST(req: NextRequest) {
   const markObj = ticket.marks as unknown as {
     id: string;
     score: number | null;
-    assessments: { id: string; max_marks: number; course_offerings: { faculty_user_id: string | null; semester: string } };
+    assessments: {
+      id: string;
+      title: string;
+      max_marks: number;
+      course_offerings: {
+        id: string;
+        faculty_user_id: string | null;
+        semester: string;
+        courses: { code: string; title: string; school_code: string };
+      };
+    };
   };
 
-  const offeringRef = markObj.assessments.course_offerings as unknown as {
-    id: string;
-    faculty_user_id: string | null;
-    semester: string;
-    courses: { code: string; title: string };
-  };
-  const access = await resolveOfferingAccess(user.id, user.role as never, {
-    id: offeringRef.id,
-    faculty_user_id: offeringRef.faculty_user_id,
-  });
+  const offeringRef = markObj.assessments.course_offerings;
+  const access = await resolveOfferingAccess(
+    user.id,
+    user.role,
+    {
+      id: offeringRef.id,
+      faculty_user_id: offeringRef.faculty_user_id,
+      school_code: offeringRef.courses.school_code,
+    },
+    user.schoolCode
+  );
   if (!access.allowed) {
     return NextResponse.json({ error: "You are not assigned to this offering." }, { status: 403 });
   }
 
-  // A closed ticket cannot be resolved again: the second pass would record the
-  // first pass's score as `previous_score` and re-send the same email. The score
-  // range is checked here too, now that the assessment's max is known.
+  const currentStatus = (ticket as { status: string }).status;
   const plan = planRecheckResolution({
-    currentStatus: (ticket as { status: string }).status,
+    currentStatus,
     nextStatus: parsed.data.status,
     newScore: parsed.data.newScore ?? null,
     previousScore: markObj.score === null ? null : Number(markObj.score),
@@ -84,38 +99,26 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: plan.error }, { status: plan.code });
   }
 
-  // Enforce Semester Freeze
-  const { data: sem } = await supabase
+  // Enforce Semester Freeze — fail closed if lock status cannot be verified.
+  const { data: sem, error: semErr } = await supabase
     .from("semesters")
     .select("is_locked")
     .eq("name", offeringRef.semester.trim())
     .maybeSingle();
+  if (semErr) {
+    return NextResponse.json({ error: "Could not check semester lock status." }, { status: 500 });
+  }
   if (sem?.is_locked) {
     return NextResponse.json({ error: "This semester is frozen and archived. Marks cannot be modified." }, { status: 423 });
   }
 
   const previousScore = markObj.score === null ? null : Number(markObj.score);
   const updatedScore = plan.updatedScore;
+  const studentId = (ticket as { student_id: string }).student_id;
 
-  if (plan.appliesScore) {
-    // The write is checked. It can fail on its own: `trg_mark_enrolment` refuses
-    // a mark whose enrolment has since gone, `trg_marks_attribution` refuses a
-    // missing author. Resolving the ticket anyway told the student their mark
-    // was now 9 when the database still held 6, emailed them that, and deleted
-    // the offering's locked snapshot on the way out.
-    const { error: markErr } = await supabase
-      .from("marks")
-      .update({ score: updatedScore, attendance_status: "present", updated_by: user.id, updated_at: new Date().toISOString() })
-      .eq("id", markObj.id);
-    if (markErr) {
-      return NextResponse.json(
-        { error: "Could not update the mark. The recheck is still open — try again." },
-        { status: 500 }
-      );
-    }
-  }
-
-  const { error: ticketErr } = await supabase
+  // Claim the ticket state transition optimistically before touching the mark
+  // so two concurrent POSTs cannot both resolve and email the student twice.
+  const { data: movedTicket, error: ticketErr } = await supabase
     .from("recheck_tickets")
     .update({
       status: parsed.data.status,
@@ -125,37 +128,59 @@ export async function POST(req: NextRequest) {
       resolved_by: user.id,
       updated_at: new Date().toISOString(),
     })
-    .eq("id", ticket.id);
+    .eq("id", ticket.id)
+    .eq("status", currentStatus)
+    .select("id");
   if (ticketErr) {
     return NextResponse.json(
       { error: "Could not save the recheck resolution. Try again." },
       { status: 500 }
     );
   }
+  if (!movedTicket || movedTicket.length === 0) {
+    return NextResponse.json(
+      { error: "This recheck was updated by someone else. Reload and try again." },
+      { status: 409 }
+    );
+  }
 
-  // The snapshot is what the transcript reads. If a recheck moved a score, the
-  // locked result must be refreshed or the two disagree forever.
-  //
-  // `marks!inner` is a to-one embed, so the row is an object, not an array. The
-  // old `ticket.marks?.[0]` read was always undefined and the delete never ran.
   if (plan.appliesScore) {
-    const { data: affected } = await supabase
-      .from("course_results")
-      .select("student_id")
-      .eq("offering_id", offeringRef.id);
-
-    await supabase.from("course_results").delete().eq("offering_id", offeringRef.id);
-
-    // The term is no longer final either: a locked SGPA that no longer matches
-    // its marks is exactly the disagreement the snapshot exists to prevent.
-    const affectedStudents = Array.from(new Set((affected ?? []).map((r) => r.student_id as string)));
-    if (affectedStudents.length > 0) {
+    const { error: markErr } = await supabase
+      .from("marks")
+      .update({ score: updatedScore, attendance_status: "present", updated_by: user.id, updated_at: new Date().toISOString() })
+      .eq("id", markObj.id);
+    if (markErr) {
+      // Revert the ticket claim so the recheck remains open and retryable.
       await supabase
-        .from("semester_results")
-        .update({ sgpa: null, is_complete: false, computed_at: new Date().toISOString() })
-        .in("student_id", affectedStudents)
-        .eq("semester", offeringRef.semester.trim());
+        .from("recheck_tickets")
+        .update({
+          status: currentStatus,
+          faculty_response: null,
+          previous_score: null,
+          updated_score: null,
+          resolved_by: null,
+          updated_at: new Date().toISOString(),
+        })
+        .eq("id", ticket.id);
+      return NextResponse.json(
+        { error: "Could not update the mark. The recheck is still open — try again." },
+        { status: 500 }
+      );
     }
+
+    // Only this student's mark changed — invalidate only this student's locked
+    // snapshot so the rest of the cohort keeps their official results.
+    await supabase
+      .from("course_results")
+      .delete()
+      .eq("offering_id", offeringRef.id)
+      .eq("student_id", studentId);
+
+    await supabase
+      .from("semester_results")
+      .update({ sgpa: null, is_complete: false, computed_at: new Date().toISOString() })
+      .eq("student_id", studentId)
+      .eq("semester", offeringRef.semester.trim());
   }
 
   // Timeline entry + a notification the student will actually see.
@@ -176,12 +201,13 @@ export async function POST(req: NextRequest) {
     const { data: studentRow } = await supabase
       .from("students")
       .select("user_id, full_name, email")
-      .eq("id", (ticket as { student_id: string }).student_id)
+      .eq("id", studentId)
       .maybeSingle();
 
     if (studentRow?.user_id) {
-      const assessmentTitle = (markObj.assessments as unknown as { title: string }).title;
+      const assessmentTitle = markObj.assessments.title;
       const outcome = parsed.data.status.replace(/_/g, " ");
+      const appUrl = process.env.APP_URL || "https://marq.saiuniversity.edu.in";
       await notifyUsers({
         userIds: [studentRow.user_id as string],
         kind: "recheck_update",
@@ -196,7 +222,7 @@ export async function POST(req: NextRequest) {
             outcome,
             previousScore,
             updatedScore,
-            appUrl: process.env.APP_URL || "http://localhost:3000",
+            appUrl,
           }),
       });
     }

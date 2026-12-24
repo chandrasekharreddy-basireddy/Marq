@@ -22,8 +22,8 @@ function buildId(): string {
 export async function GET() {
   const version = buildId();
 
-  const source = `// Marq service worker — build ${version}
-const VERSION = "${version}";
+  const source = `// Marq service worker — build ${version.replace(/[^A-Za-z0-9._-]/g, "_")}
+const VERSION = ${JSON.stringify(version)};
 const STATIC_CACHE = "marq-static-" + VERSION;
 const PRECACHE = ["/manifest.webmanifest", "/saiu-emblem.png", "/icons/icon-192.png", "/icons/icon-512.png"];
 
@@ -89,16 +89,16 @@ self.addEventListener("fetch", (event) => {
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
 
-  // Authenticated data is never cached.
-  if (url.pathname.startsWith("/api/")) return;
+  // Authenticated data and transcript verification pages are never cached.
+  if (url.pathname.startsWith("/api/") || url.pathname.startsWith("/verify")) return;
 
   // Navigations: network first, so a new deploy is picked up on the next load.
   if (req.mode === "navigate") {
     event.respondWith(
       fetch(req)
         .then((res) => {
-          // Keep one copy of the shell for offline launches.
-          if (res.ok) {
+          // Only cache the root portal shell; never store query-bearing pages.
+          if (res.ok && url.pathname === "/") {
             const clone = res.clone();
             caches.open(STATIC_CACHE).then((c) => c.put("/shell", clone)).catch(() => undefined);
           }

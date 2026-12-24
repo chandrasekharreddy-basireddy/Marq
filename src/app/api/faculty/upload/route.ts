@@ -1,34 +1,46 @@
 import { NextRequest, NextResponse } from "next/server";
 import { checkRateLimit, getClientIp, getSessionUser, logSecurityEvent, verifyCsrfOrigin } from "@/lib/auth/session";
 import { getSupabaseAdmin, isDemoMode } from "@/lib/db/supabase";
+import { fetchAllRows } from "@/lib/db/paged";
 import { parseMarksheetBuffer } from "@/lib/parser/sheetParser";
 import { isAttendanceWorkbook, parseAttendanceBuffer } from "@/lib/parser/attendanceParser";
 import { resolveOfferingAccess } from "@/lib/auth/offeringAccess";
 import { parseAttendanceNumbers, DEFAULT_ATTENDANCE_THRESHOLD } from "@/lib/academics/attendance";
+import type { Role } from "@/lib/auth/permissions";
 
 const MAX_FILE_BYTES = 5 * 1024 * 1024;
 const ALLOWED_EXTENSIONS = new Set([".xlsx", ".xls", ".csv"]);
+const UPSERT_CHUNK = 200;
 // Committing a full class sheet writes hundreds of mark cells; the default 10s limit is not enough.
 export const maxDuration = 60;
 
 async function assertOfferingUploadAccess(
   supabase: ReturnType<typeof getSupabaseAdmin>,
-  user: { id: string; role: string },
-  offering: { id: string; faculty_user_id: string | null; semester: string }
+  user: { id: string; role: Role; schoolCode: string | null },
+  offering: { id: string; faculty_user_id: string | null; semester: string; school_code?: string | null }
 ): Promise<NextResponse | null> {
   // Owners, co-teachers and TAs all pass; anyone else does not.
-  const access = await resolveOfferingAccess(user.id, user.role as never, {
-    id: offering.id,
-    faculty_user_id: offering.faculty_user_id,
-  });
+  const access = await resolveOfferingAccess(
+    user.id,
+    user.role,
+    {
+      id: offering.id,
+      faculty_user_id: offering.faculty_user_id,
+      school_code: offering.school_code,
+    },
+    user.schoolCode
+  );
   if (!access.allowed) {
     return NextResponse.json({ error: "You are not assigned to this course offering." }, { status: 403 });
   }
-  const { data: semRow } = await supabase
+  const { data: semRow, error: semErr } = await supabase
     .from("semesters")
     .select("is_locked")
     .eq("name", offering.semester.trim())
     .maybeSingle();
+  if (semErr) {
+    return NextResponse.json({ error: "Could not check semester lock status." }, { status: 500 });
+  }
   if (semRow?.is_locked) {
     return NextResponse.json({ error: `Semester '${offering.semester}' is frozen. Uploads are disabled.` }, { status: 423 });
   }
@@ -39,25 +51,33 @@ async function getEnrolledStudentMaps(
   supabase: ReturnType<typeof getSupabaseAdmin>,
   offeringId: string
 ) {
-  // SECURITY FIX (Audit High #4): Scope strictly to enrolled students for this offering (prevents cross-roster mutation & >1,000 row truncation)
-  const { data: enrolledRows } = await supabase
-    .from("enrollments")
-    .select("students!inner(id, prn, provisional_no, application_no, email)")
-    .eq("offering_id", offeringId);
-
-  const byPrn = new Map<string, string>();
-  const byProv = new Map<string, string>();
-  const byApp = new Map<string, string>();
-  const byEmail = new Map<string, string>();
-
-  for (const row of enrolledRows ?? []) {
-    const s = row.students as unknown as {
+  // Scope strictly to enrolled students for this offering and page past PostgREST's 1000-row cap.
+  const raw = await fetchAllRows<Record<string, unknown>>((from, to) =>
+    supabase
+      .from("enrollments")
+      .select("id, students!inner(id, prn, provisional_no, application_no, email)")
+      .eq("offering_id", offeringId)
+      .order("id")
+      .range(from, to)
+  );
+  const enrolledRows = raw as unknown as Array<{
+    id: string;
+    students: {
       id: string;
       prn: string | null;
       provisional_no: string | null;
       application_no: string | null;
       email: string | null;
     };
+  }>;
+
+  const byPrn = new Map<string, string>();
+  const byProv = new Map<string, string>();
+  const byApp = new Map<string, string>();
+  const byEmail = new Map<string, string>();
+
+  for (const row of enrolledRows) {
+    const s = row.students;
     if (s.prn) byPrn.set(s.prn.trim().toUpperCase(), s.id);
     if (s.provisional_no) byProv.set(s.provisional_no.trim().toUpperCase(), s.id);
     if (s.application_no) byApp.set(s.application_no.trim().toUpperCase(), s.id);
@@ -72,15 +92,18 @@ export async function POST(req: NextRequest) {
   }
 
   const demo = isDemoMode();
-  let user = null;
+  let user: Awaited<ReturnType<typeof getSessionUser>> = null;
 
   if (!demo) {
     user = await getSessionUser();
-    if (user && !(await checkRateLimit(`upload:${user.id}`, 20, 60))) {
-      return NextResponse.json({ error: "Too many uploads. Wait a minute and try again." }, { status: 429 });
+    if (!user) {
+      return NextResponse.json({ error: "Authentication required." }, { status: 401 });
     }
-    if (!user || (user.role !== "ta" && user.role !== "faculty" && user.role !== "admin")) {
+    if (user.role !== "ta" && user.role !== "faculty" && user.role !== "admin") {
       return NextResponse.json({ error: "TA, Faculty, or Admin authentication required." }, { status: 403 });
+    }
+    if (!(await checkRateLimit(`upload:${user.id}`, 20, 60))) {
+      return NextResponse.json({ error: "Too many uploads. Wait a minute and try again." }, { status: 429 });
     }
   }
 
@@ -110,7 +133,7 @@ export async function POST(req: NextRequest) {
 
   const buffer = Buffer.from(await file.arrayBuffer());
 
-  // Attendance Sheet Pass-Through (with shared TA & Semester Freeze guards!)
+  // Attendance Sheet Pass-Through (with shared TA & Semester Freeze guards)
   if (isAttendanceWorkbook(buffer, file.name)) {
     let attParsed;
     try {
@@ -128,18 +151,31 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "offeringId is required to save attendance snapshot." }, { status: 400 });
     }
     const supabase = getSupabaseAdmin();
-    const { data: offering } = await supabase
+    const { data: offering, error: offErr } = await supabase
       .from("course_offerings")
-      .select("id, faculty_user_id, semester, section_label")
+      .select("id, faculty_user_id, semester, section_label, courses!inner(school_code)")
       .eq("id", offeringId)
       .maybeSingle();
+    if (offErr) return NextResponse.json({ error: "Could not load course offering." }, { status: 500 });
     if (!offering) return NextResponse.json({ error: "Course offering not found." }, { status: 404 });
 
-    const denied = await assertOfferingUploadAccess(supabase, user, offering);
+    const denied = await assertOfferingUploadAccess(supabase, user, {
+      id: offering.id,
+      faculty_user_id: offering.faculty_user_id,
+      semester: offering.semester,
+      school_code: (offering.courses as unknown as { school_code?: string } | null)?.school_code ?? null,
+    });
     if (denied) return denied;
 
-    const { byPrn, byProv, byApp, byEmail } = await getEnrolledStudentMaps(supabase, offeringId);
-    let matchedRows = 0;
+    let maps;
+    try {
+      maps = await getEnrolledStudentMaps(supabase, offeringId);
+    } catch {
+      return NextResponse.json({ error: "Could not load enrolled roster." }, { status: 500 });
+    }
+    const { byPrn, byProv, byApp, byEmail } = maps;
+    const seen = new Set<string>();
+    const payloads: Array<Record<string, unknown>> = [];
     for (const row of attParsed.rows) {
       const sid =
         (row.prn && byPrn.get(row.prn.toUpperCase())) ||
@@ -147,25 +183,33 @@ export async function POST(req: NextRequest) {
         (row.applicationNo && byApp.get(row.applicationNo.toUpperCase())) ||
         (row.email && byEmail.get(row.email.toLowerCase())) ||
         null;
-      if (!sid) continue;
-      // Compute the numbers students actually need, not just the raw columns.
+      if (!sid || seen.has(sid)) continue;
+      seen.add(sid);
       const numbers = parseAttendanceNumbers(row.values);
-      const { error: upErr } = await supabase.from("attendance_snapshots").upsert(
-        {
-          offering_id: offeringId,
-          student_id: sid,
-          source_filename: file.name.slice(0, 180),
-          columns_json: row.values,
-          classes_held: numbers.classesHeld,
-          classes_attended: numbers.classesAttended,
-          attendance_pct: numbers.pct,
-          threshold_pct: DEFAULT_ATTENDANCE_THRESHOLD,
-          uploaded_by: user.id,
-          updated_at: new Date().toISOString(),
-        },
-        { onConflict: "offering_id,student_id" }
-      );
-      if (!upErr) matchedRows++;
+      payloads.push({
+        offering_id: offeringId,
+        student_id: sid,
+        source_filename: file.name.slice(0, 180),
+        columns_json: row.values,
+        classes_held: numbers.classesHeld,
+        classes_attended: numbers.classesAttended,
+        attendance_pct: numbers.pct,
+        threshold_pct: DEFAULT_ATTENDANCE_THRESHOLD,
+        uploaded_by: user.id,
+        updated_at: new Date().toISOString(),
+      });
+    }
+
+    let matchedRows = 0;
+    for (let i = 0; i < payloads.length; i += UPSERT_CHUNK) {
+      const slice = payloads.slice(i, i + UPSERT_CHUNK);
+      const { error: upErr } = await supabase
+        .from("attendance_snapshots")
+        .upsert(slice, { onConflict: "offering_id,student_id" });
+      if (upErr) {
+        return NextResponse.json({ error: "Could not save attendance snapshots." }, { status: 500 });
+      }
+      matchedRows += slice.length;
     }
     await logSecurityEvent(user.id, "ATTENDANCE_FILE_UPLOADED", offeringId, getClientIp(req), {
       filename: file.name.slice(0, 120),
@@ -198,121 +242,98 @@ export async function POST(req: NextRequest) {
   }
 
   const supabase = getSupabaseAdmin();
-  const { data: offering } = await supabase
+  const { data: offering, error: offErr } = await supabase
     .from("course_offerings")
-    .select("id, faculty_user_id, semester, section_label")
+    .select("id, faculty_user_id, semester, section_label, courses!inner(school_code)")
     .eq("id", offeringId)
     .maybeSingle();
 
+  if (offErr) {
+    return NextResponse.json({ error: "Could not load course offering." }, { status: 500 });
+  }
   if (!offering) {
     return NextResponse.json({ error: "Course offering not found." }, { status: 404 });
   }
 
-  const denied = await assertOfferingUploadAccess(supabase, user, offering);
+  const denied = await assertOfferingUploadAccess(supabase, user, {
+    id: offering.id,
+    faculty_user_id: offering.faculty_user_id,
+    semester: offering.semester,
+    school_code: (offering.courses as unknown as { school_code?: string } | null)?.school_code ?? null,
+  });
   if (denied) return denied;
 
-  // A closed submission window must refuse the write, not just look closed.
-  const { data: closedAssessments } = await supabase
+  // Validate existing assessment states and deadlines for the columns being uploaded
+  // (case-folded), without pre-inserting draft rows outside the commit_marksheet transaction.
+  const normKey = (t: string) => t.trim().toLowerCase().replace(/\s+/g, " ");
+  const uploadedKeys = new Set(parsed.assessmentColumns.map((c) => normKey(c.title)));
+  const assessmentMap = new Map<string, { title: string; maxMarks: number }>();
+
+  const { data: existingAssessments, error: lookupErr } = await supabase
     .from("assessments")
-    .select("title, submission_deadline, workflow_state")
-    .eq("offering_id", offeringId)
-    .lt("submission_deadline", new Date().toISOString());
-  const stillOpen = (closedAssessments ?? []).filter((a) => a.workflow_state === "draft");
-  if (stillOpen.length > 0) {
+    .select("id, title, status, workflow_state, max_marks, submission_deadline")
+    .eq("offering_id", offeringId);
+
+  if (lookupErr) {
+    return NextResponse.json({ error: "Could not load existing assessments for this offering." }, { status: 500 });
+  }
+
+  const existingByKey = new Map<
+    string,
+    { id: string; title: string; status: string; workflow_state: string; max_marks: number; submission_deadline: string | null }
+  >();
+  for (const row of existingAssessments ?? []) {
+    existingByKey.set(normKey(row.title as string), {
+      id: row.id as string,
+      title: row.title as string,
+      status: row.status as string,
+      workflow_state: (row.workflow_state as string) ?? "draft",
+      max_marks: Number(row.max_marks),
+      submission_deadline: (row.submission_deadline as string) ?? null,
+    });
+  }
+
+  const nowMs = Date.now();
+  const closedTargeted: string[] = [];
+  for (const col of parsed.assessmentColumns) {
+    const existing = existingByKey.get(normKey(col.title));
+    if (existing) {
+      const effectiveState = existing.status === "published" ? "published" : existing.workflow_state;
+      if (["submitted", "approved", "published"].includes(effectiveState)) {
+        return NextResponse.json(
+          {
+            error: `${existing.title} is ${effectiveState}. Recall it before re-uploading marks for it.`,
+          },
+          { status: 409 }
+        );
+      }
+      if (existing.submission_deadline && new Date(existing.submission_deadline).getTime() < nowMs && uploadedKeys.has(normKey(col.title))) {
+        closedTargeted.push(existing.title);
+      }
+      assessmentMap.set(col.title, { title: existing.title, maxMarks: existing.max_marks });
+    } else {
+      assessmentMap.set(col.title, { title: col.title, maxMarks: col.maxMarks });
+    }
+  }
+  if (closedTargeted.length > 0) {
     return NextResponse.json(
       {
-        error: `The submission window closed for ${stillOpen.map((a) => a.title).join(", ")}. Ask the exam cell to reopen it.`,
+        error: `The submission window closed for ${closedTargeted.join(", ")}. Ask the exam cell to reopen it.`,
       },
       { status: 423 }
     );
   }
 
-  // SECURITY FIX (Audit High #3): Block TAs from modifying already-published assessments.
-  // One lookup for every column and one batched insert for the new ones (was one query per column).
-  const assessmentMap = new Map<string, { id: string; maxMarks: number }>();
-  const titles = parsed.assessmentColumns.map((c) => c.title);
-
-  if (titles.length > 0) {
-    const { data: existingAssessments, error: lookupErr } = await supabase
-      .from("assessments")
-      .select("id, title, status, workflow_state, max_marks")
-      .eq("offering_id", offeringId)
-      .in("title", titles);
-
-    if (lookupErr) {
-      return NextResponse.json({ error: "Could not load existing assessments for this offering." }, { status: 500 });
-    }
-
-    const existingByTitle = new Map<string, { id: string; status: string; workflow_state: string; max_marks: number }>();
-    for (const row of existingAssessments ?? []) {
-      existingByTitle.set(row.title as string, {
-        id: row.id as string,
-        status: row.status as string,
-        workflow_state: (row.workflow_state as string) ?? "draft",
-        max_marks: Number(row.max_marks),
-      });
-    }
-
-    const missing: Array<{
-      offering_id: string;
-      title: string;
-      component_type: string;
-      max_marks: number;
-      status: string;
-    }> = [];
-
-    for (const col of parsed.assessmentColumns) {
-      const existing = existingByTitle.get(col.title);
-      if (existing) {
-        if (["submitted", "approved", "published"].includes((existing.workflow_state as string) ?? "")) {
-        return NextResponse.json(
-          {
-            error: `${col.title} is ${existing.workflow_state}. Recall it before re-uploading marks for it.`,
-          },
-          { status: 409 }
-        );
-      }
-        assessmentMap.set(col.title, { id: existing.id, maxMarks: existing.max_marks });
-      } else {
-        missing.push({
-          offering_id: offeringId,
-          title: col.title,
-          component_type: "continuous",
-          max_marks: col.maxMarks,
-          status: "draft",
-        });
-      }
-    }
-
-    if (missing.length > 0) {
-      const { data: createdRows, error: createErr } = await supabase
-        .from("assessments")
-        .insert(missing)
-        .select("id, title, max_marks");
-
-      if (createErr) {
-        return NextResponse.json(
-          { error: "Could not create the assessment columns." },
-          { status: 500 }
-        );
-      }
-      for (const row of createdRows ?? []) {
-        assessmentMap.set(row.title as string, { id: row.id as string, maxMarks: Number(row.max_marks) });
-      }
-    }
-  }
-
-  // The same student twice in one sheet silently overwrites the first row.
-  // Name them so the faculty can fix the file instead of wondering.
+  // Warn about duplicate rows in the sheet.
   {
     const seen = new Map<string, number>();
     const duplicates: string[] = [];
     for (const row of parsed.rows) {
-      const key = (row.prn ?? row.provisionalNo ?? row.email ?? row.fullName ?? "").toUpperCase();
+      const key = (row.prn ?? row.provisionalNo ?? row.applicationNo ?? row.email ?? row.fullName ?? "").toUpperCase();
       if (!key) continue;
       const count = (seen.get(key) ?? 0) + 1;
       seen.set(key, count);
-      if (count === 2) duplicates.push(row.prn ?? row.fullName ?? key);
+      if (count === 2) duplicates.push(row.prn ?? row.provisionalNo ?? row.fullName ?? key);
     }
     if (duplicates.length > 0) {
       parsed.warnings.push(
@@ -321,39 +342,34 @@ export async function POST(req: NextRequest) {
     }
   }
 
-  // The route writes nothing itself. commit_marksheet() matches each row against
-  // the roster, creates a placeholder for a student who has not registered yet,
-  // enrols them, and upserts the marks — all inside one transaction. Building a
-  // second set of rows here (the old `pendingMarks` map) only duplicated that
-  // work and was never written, and inserting placeholder students here raced
-  // the function's own placeholder path. Both are gone; the counts below come
-  // back from the function.
   let matchedRows = 0;
   let unmatchedRows = 0;
   let provisionalRows = 0;
   let skippedOutOfRange = 0;
+  let skippedNoId = 0;
 
-  // One transaction for the whole commit. The old path ran a separate upsert per
-  // 500 cells, so a failure halfway left assessments with no marks and students
-  // enrolled with nothing recorded. commit_marksheet() either lands or rolls back.
-  const assessmentPayload = Array.from(assessmentMap.entries()).map(([title, a]) => ({
-    title,
+  // One transaction for the whole commit: assessments, placeholder students,
+  // enrolments and marks all land together or roll back together.
+  const assessmentPayload = Array.from(assessmentMap.values()).map((a) => ({
+    title: a.title,
     max_marks: a.maxMarks,
   }));
   const rowPayload = parsed.rows.map((r) => ({
     prn: r.prn,
+    provisional_no: r.provisionalNo,
+    application_no: r.applicationNo,
     full_name: r.fullName,
-    email: r.email,
+    email: r.email ? r.email.trim().toLowerCase() : null,
     section: r.section,
     scores: r.scores.map((cell) => ({
-      title: cell.assessmentTitle,
+      title: assessmentMap.get(cell.assessmentTitle)?.title ?? cell.assessmentTitle,
       score: cell.score,
       status: cell.attendanceStatus,
     })),
   }));
 
   let updatedCells = 0;
-  const failedBatches: string[] = [];
+  let commitFailed = false;
   const { data: commitData, error: commitErr } = await supabase.rpc("commit_marksheet", {
     p_offering: offeringId,
     p_actor: user.id,
@@ -362,13 +378,22 @@ export async function POST(req: NextRequest) {
   });
 
   if (commitErr) {
-    failedBatches.push(commitErr.message);
+    commitFailed = true;
+    console.error("commit_marksheet failed", offeringId, commitErr.message);
   } else {
-    const result = commitData as { marks?: number; created?: number; matched?: number; skipped?: number } | null;
+    const result = commitData as {
+      marks?: number;
+      created?: number;
+      matched?: number;
+      skipped?: number;
+      skipped_out_of_range?: number;
+      skipped_no_id?: number;
+    } | null;
     updatedCells = Number(result?.marks ?? 0);
     provisionalRows = Number(result?.created ?? 0);
     matchedRows = Number(result?.matched ?? 0) + provisionalRows;
-    skippedOutOfRange = Number(result?.skipped ?? 0);
+    skippedOutOfRange = Number(result?.skipped_out_of_range ?? result?.skipped ?? 0);
+    skippedNoId = Number(result?.skipped_no_id ?? 0);
     unmatchedRows = Math.max(0, parsed.rows.length - matchedRows);
   }
 
@@ -391,6 +416,7 @@ export async function POST(req: NextRequest) {
     provisionalRows,
     updatedCells,
     skippedOutOfRange,
+    skippedNoId,
   });
 
   // A sheet headed "Section 4" uploaded into "Theory Sec 1" matches by PRN and
@@ -403,7 +429,7 @@ export async function POST(req: NextRequest) {
       `This file looks like Section ${sectionInName}, but ${offering.section_label} is Section ${sectionInOffering}. Students are matched by PRN, so the wrong class can be imported.`
     );
   }
-  if (matchedRows === 0) {
+  if (!commitFailed && matchedRows === 0) {
     warnings.unshift("No row matched an enrolled student — nothing was written. Check the PRN column.");
   }
 
@@ -413,18 +439,17 @@ export async function POST(req: NextRequest) {
     updatedCells,
     attemptedCells: updatedCells,
     skippedOutOfRange,
+    skippedNoId,
     archetype: parsed.archetype,
   };
 
-  // Never report success when part of the sheet failed to save.
-  if (failedBatches.length > 0) {
+  if (commitFailed) {
     return NextResponse.json(
       {
         ok: false,
         committed: true,
         partial: true,
-        error: `The commit was rolled back — nothing was saved. ${failedBatches[0] ?? ""}`,
-        detail: failedBatches[0],
+        error: "The commit was rolled back — nothing was saved. Verify the sheet values and retry.",
         summary,
         warnings,
       },

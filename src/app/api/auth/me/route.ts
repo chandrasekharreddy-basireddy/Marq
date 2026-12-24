@@ -6,7 +6,10 @@ export const dynamic = "force-dynamic";
 
 export async function GET() {
   if (isDemoMode()) {
-    return NextResponse.json({ demoMode: true, user: null });
+    return NextResponse.json(
+      { demoMode: true, user: null },
+      { headers: { "Cache-Control": "no-store, private" } }
+    );
   }
   const user = await getSessionUser();
   return NextResponse.json(

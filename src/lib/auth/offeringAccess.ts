@@ -1,4 +1,5 @@
 import { getSupabaseAdmin } from "@/lib/db/supabase";
+import { fetchAllRows } from "@/lib/db/paged";
 import type { Role } from "@/lib/auth/permissions";
 
 /**
@@ -72,17 +73,23 @@ export async function offeringIdsForSchool(schoolCode: string): Promise<string[]
   const target = schoolCode.trim().toUpperCase();
   if (!target) return [];
   const supabase = getSupabaseAdmin();
-  const { data } = await supabase
-    .from("course_offerings")
-    .select("id, courses!inner(school_code)");
+  const raw = await fetchAllRows<Record<string, unknown>>((from, to) =>
+    supabase
+      .from("course_offerings")
+      .select("id, courses!inner(school_code)")
+      .order("id")
+      .range(from, to)
+  );
+  const rows = raw as unknown as Array<{
+    id: string;
+    courses?: { school_code?: string | null } | null;
+  }>;
   const ids: string[] = [];
-  for (const row of data ?? []) {
-    const code = String(
-      (row as unknown as { courses?: { school_code?: string | null } }).courses?.school_code ?? ""
-    ).toUpperCase();
+  for (const row of rows) {
+    const code = String(row.courses?.school_code ?? "").trim().toUpperCase();
     // School codes are stored in mixed case ('SoAI'), so compare case-folded —
     // the same rule resolveOfferingAccess uses for a Dean.
-    if (code === target) ids.push((row as unknown as { id: string }).id);
+    if (code === target) ids.push(row.id);
   }
   return ids;
 }
@@ -97,8 +104,12 @@ export async function offeringIdsForUser(userId: string, role: Role): Promise<st
     supabase.from("offering_faculty").select("offering_id").eq("user_id", userId),
     role === "ta"
       ? supabase.from("offering_tas").select("offering_id").eq("ta_user_id", userId)
-      : Promise.resolve({ data: [] as Array<{ offering_id: string }> }),
+      : Promise.resolve({ data: [] as Array<{ offering_id: string }>, error: null }),
   ]);
+
+  if (owned.error || coTaught.error || taRows.error) {
+    throw new Error("Could not resolve assigned offerings.");
+  }
 
   const ids = new Set<string>();
   for (const row of owned.data ?? []) ids.add((row as { id: string }).id);

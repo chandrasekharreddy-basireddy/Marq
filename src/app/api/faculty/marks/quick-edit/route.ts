@@ -21,7 +21,10 @@ export async function POST(req: NextRequest) {
   }
 
   const user = await getSessionUser();
-  if (!user || (user.role !== "faculty" && user.role !== "admin")) {
+  if (!user) {
+    return NextResponse.json({ error: "Authentication required." }, { status: 401 });
+  }
+  if (user.role !== "faculty" && user.role !== "admin") {
     return NextResponse.json({ error: "Faculty or Admin access required." }, { status: 403 });
   }
 
@@ -38,24 +41,39 @@ export async function POST(req: NextRequest) {
   }
 
   const supabase = getSupabaseAdmin();
-  const { data: markRow } = await supabase
+  const { data: markRow, error: markReadErr } = await supabase
     .from("marks")
-    .select("id, score, assessments!inner(max_marks, workflow_state, submission_deadline, course_offerings!inner(id, faculty_user_id, semester))")
+    .select("id, score, assessments!inner(max_marks, status, workflow_state, submission_deadline, course_offerings!inner(id, faculty_user_id, semester, courses!inner(school_code)))")
     .eq("id", parsed.data.markId)
     .maybeSingle();
 
+  if (markReadErr) {
+    return NextResponse.json({ error: "Could not load mark record." }, { status: 500 });
+  }
   if (!markRow) {
     return NextResponse.json({ error: "Mark record not found." }, { status: 404 });
   }
 
-  const deadline = (markRow.assessments as unknown as { submission_deadline?: string | null }).submission_deadline;
-  if (deadline && new Date(deadline).getTime() < Date.now()) {
+  const assess = markRow.assessments as unknown as {
+    max_marks: number;
+    status?: string;
+    workflow_state?: string;
+    submission_deadline?: string | null;
+    course_offerings: {
+      id: string;
+      faculty_user_id: string | null;
+      semester: string;
+      courses: { school_code: string };
+    };
+  };
+
+  if (assess.submission_deadline && new Date(assess.submission_deadline).getTime() < Date.now()) {
     return NextResponse.json(
       { error: "The submission window for this assessment has closed." },
       { status: 423 }
     );
   }
-  const lockedState = (markRow.assessments as unknown as { workflow_state?: string }).workflow_state;
+  const lockedState = assess.status === "published" ? "published" : assess.workflow_state;
   if (lockedState && ["submitted", "approved", "published"].includes(lockedState)) {
     return NextResponse.json(
       { error: "These marks are with the Dean or already published. Recall them before editing." },
@@ -63,24 +81,28 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  const assess = markRow.assessments as unknown as {
-    max_marks: number;
-    course_offerings: { id: string; faculty_user_id: string | null; semester: string };
-  };
-
-  const access = await resolveOfferingAccess(user.id, user.role as never, {
-    id: assess.course_offerings.id,
-    faculty_user_id: assess.course_offerings.faculty_user_id,
-  });
+  const access = await resolveOfferingAccess(
+    user.id,
+    user.role,
+    {
+      id: assess.course_offerings.id,
+      faculty_user_id: assess.course_offerings.faculty_user_id,
+      school_code: assess.course_offerings.courses.school_code,
+    },
+    user.schoolCode
+  );
   if (!access.allowed) {
     return NextResponse.json({ error: "You are not assigned to this course offering." }, { status: 403 });
   }
 
-  const { data: sem } = await supabase
+  const { data: sem, error: semErr } = await supabase
     .from("semesters")
     .select("is_locked")
     .eq("name", assess.course_offerings.semester.trim())
     .maybeSingle();
+  if (semErr) {
+    return NextResponse.json({ error: "Could not check semester lock status." }, { status: 500 });
+  }
   if (sem?.is_locked) {
     return NextResponse.json({ error: "Semester is frozen. Unlock it in Admin Console before editing." }, { status: 423 });
   }

@@ -1,3 +1,4 @@
+import crypto from "crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { validateSaiUniversityEmail } from "@/lib/auth/domain";
@@ -18,9 +19,14 @@ const signupSchema = z.object({
     .max(60)
     .regex(/^[A-Za-z0-9][A-Za-z0-9/_.-]{2,59}$/, "That does not look like a PRN or provisional number.")
     .optional(),
-  provisionalNo: z.string().trim().max(40).optional(),
-  applicationNo: z.string().trim().max(40).optional(),
+  setupToken: z.string().max(256).optional(),
 });
+
+function setupTokensMatch(supplied: string, expected: string): boolean {
+  const a = crypto.createHash("sha256").update(supplied).digest();
+  const b = crypto.createHash("sha256").update(expected).digest();
+  return crypto.timingSafeEqual(a, b);
+}
 
 export async function POST(req: NextRequest) {
   if (!verifyCsrfOrigin(req)) {
@@ -71,12 +77,16 @@ export async function POST(req: NextRequest) {
 
   const supabase = getSupabaseAdmin();
 
-  // Check if already verified
-  const { data: existingUser } = await supabase
+  // Check if already registered
+  const { data: existingUser, error: existingErr } = await supabase
     .from("users")
     .select("id, email_verified")
     .eq("email", email)
     .maybeSingle();
+
+  if (existingErr) {
+    return NextResponse.json({ error: "Could not verify registration status." }, { status: 500 });
+  }
 
   if (existingUser?.email_verified) {
     // Generic response to minimize account enumeration while guiding user
@@ -87,17 +97,24 @@ export async function POST(req: NextRequest) {
   }
 
   // SECURITY: Never accept client-supplied role. Check server-side staff_allowlist only.
-  const { data: staffEntry } = await supabase
+  const { data: staffEntry, error: staffErr } = await supabase
     .from("staff_allowlist")
     .select("assigned_role, school_code")
     .eq("email", email)
     .maybeSingle();
 
+  if (staffErr) {
+    return NextResponse.json({ error: "Could not verify staff allowlist." }, { status: 500 });
+  }
+
   // First-run bootstrap: an empty installation has no allowlist and no schools,
   // so the first person through the door becomes the administrator and their
-  // school is created from the address. Without this the portal is unreachable.
-  const { count: userCount } = await supabase.from("users").select("id", { count: "exact", head: true });
-  const isFirstUser = (userCount ?? 0) === 0;
+  // school is created from the address. Fail closed if the count query fails.
+  const { count: userCount, error: countErr } = await supabase.from("users").select("id", { count: "exact", head: true });
+  if (countErr || userCount === null) {
+    return NextResponse.json({ error: "Could not check installation state." }, { status: 500 });
+  }
+  const isFirstUser = userCount === 0;
 
   let assignedRole = staffEntry ? staffEntry.assigned_role : "student";
   let assignedSchool = staffEntry?.school_code ?? domainCheck.schoolCode;
@@ -112,8 +129,8 @@ export async function POST(req: NextRequest) {
         { status: 503 }
       );
     }
-    const supplied = (body as { setupToken?: string } | null)?.setupToken ?? "";
-    if (supplied !== setupToken) {
+    const supplied = typeof parsed.data.setupToken === "string" ? parsed.data.setupToken : "";
+    if (!supplied || !setupTokensMatch(supplied, setupToken)) {
       return NextResponse.json(
         { error: "Enter the setup token to create the first administrator account." },
         { status: 403 }
@@ -122,17 +139,23 @@ export async function POST(req: NextRequest) {
     assignedRole = "admin";
     const sub = (email.split("@")[1] ?? "").split(".")[0].toUpperCase();
     const code = assignedSchool || sub || "SCDS";
-    const { data: existingSchool } = await supabase
+    const { data: existingSchool, error: schoolReadErr } = await supabase
       .from("schools")
       .select("code")
       .eq("code", code)
       .maybeSingle();
+    if (schoolReadErr) {
+      return NextResponse.json({ error: "Could not verify initial school record." }, { status: 500 });
+    }
     if (!existingSchool) {
-      await supabase.from("schools").insert({
+      const { error: schoolInsErr } = await supabase.from("schools").insert({
         code,
         name: `School of ${code}`,
         email_subdomain: code.toLowerCase(),
       });
+      if (schoolInsErr && schoolInsErr.code !== "23505") {
+        return NextResponse.json({ error: "Could not initialize the school record." }, { status: 500 });
+      }
     }
     assignedSchool = code;
   }
@@ -145,11 +168,36 @@ export async function POST(req: NextRequest) {
       { status: 400 }
     );
   }
+
+  if (existingUser) {
+    // Do not overwrite password_hash/pending_prn while a valid signup OTP is
+    // still live — otherwise a third party can replace the password right before
+    // the mailbox owner enters the latest code.
+    const { data: activeOtp, error: activeOtpErr } = await supabase
+      .from("auth_otps")
+      .select("id")
+      .eq("email", email)
+      .eq("purpose", "signup_verify")
+      .is("used_at", null)
+      .gt("expires_at", new Date().toISOString())
+      .limit(1)
+      .maybeSingle();
+    if (activeOtpErr) {
+      return NextResponse.json({ error: "Could not check pending verification status." }, { status: 500 });
+    }
+    if (activeOtp) {
+      return NextResponse.json(
+        { error: "A verification code was recently sent to this email. Enter that code or wait for it to expire before registering again." },
+        { status: 409 }
+      );
+    }
+  }
+
   const passwordHash = await hashPassword(parsed.data.password);
 
   let userId: string;
   if (existingUser) {
-    // Re-registering an unverified account: refresh password hash & name
+    // Re-registering an abandoned unverified account (prior OTP expired): refresh password hash & name
     const { error: updErr } = await supabase
       .from("users")
       .update({
@@ -160,7 +208,8 @@ export async function POST(req: NextRequest) {
         pending_prn: parsed.data.prn?.trim().toUpperCase() || null,
         updated_at: new Date().toISOString(),
       })
-      .eq("id", existingUser.id);
+      .eq("id", existingUser.id)
+      .eq("email_verified", false);
     if (updErr) {
       return NextResponse.json({ error: "Could not initialize account." }, { status: 500 });
     }
@@ -187,8 +236,6 @@ export async function POST(req: NextRequest) {
   }
 
   // Roster linking happens in /api/auth/verify-otp, once the email is proven.
-  // Doing it here let an unverified signup claim somebody else's record, and the
-  // PRN had to be interpolated into a PostgREST `.or()` filter to match at all.
 
   // Invalidate any prior unused signup OTPs for this email
   await supabase
@@ -202,13 +249,16 @@ export async function POST(req: NextRequest) {
   const otpHash = hashSecretToken(otpCode, "otp");
   const expiresAt = new Date(Date.now() + 10 * 60 * 1000).toISOString();
 
-  await supabase.from("auth_otps").insert({
+  const { error: otpInsErr } = await supabase.from("auth_otps").insert({
     email,
     purpose: "signup_verify",
     otp_hash: otpHash,
     expires_at: expiresAt,
     ip_address: ip,
   });
+  if (otpInsErr) {
+    return NextResponse.json({ error: "Could not issue verification code. Please retry." }, { status: 500 });
+  }
 
   const mailRes = await sendBrevoOtpEmail({
     toEmail: email,

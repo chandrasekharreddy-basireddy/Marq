@@ -22,7 +22,10 @@ export interface OfferingContext {
 }
 
 export async function loadOffering(supabase: Supabase, offeringId: string): Promise<OfferingContext | null> {
-  const { data } = await supabase
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(offeringId)) {
+    return null;
+  }
+  const { data, error } = await supabase
     .from("course_offerings")
     .select(
       "id, semester, section_label, section_kind, faculty_user_id, courses!inner(id, code, title, school_code, credits, course_type)"
@@ -30,6 +33,7 @@ export async function loadOffering(supabase: Supabase, offeringId: string): Prom
     .eq("id", offeringId)
     .maybeSingle();
 
+  if (error) throw new Error("Could not load offering.");
   if (!data) return null;
   const row = data as unknown as {
     id: string;
@@ -68,27 +72,33 @@ export interface RosterStudent {
 }
 
 export async function loadRoster(supabase: Supabase, offeringId: string): Promise<RosterStudent[]> {
-  const { data } = await supabase
-    .from("enrollments")
-    .select(
-      "students!inner(id, prn, provisional_no, application_no, email, full_name, theory_section, lab_section)"
-    )
-    .eq("offering_id", offeringId);
+  const raw = await fetchAllRows<Record<string, unknown>>((from, to) =>
+    supabase
+      .from("enrollments")
+      .select(
+        "id, students!inner(id, prn, provisional_no, application_no, email, full_name, theory_section, lab_section)"
+      )
+      .eq("offering_id", offeringId)
+      .order("id")
+      .range(from, to)
+  );
+  const rows = raw as unknown as Array<{
+    id: string;
+    students: {
+      id: string;
+      prn: string | null;
+      provisional_no: string | null;
+      application_no: string | null;
+      email: string | null;
+      full_name: string;
+      theory_section: string | null;
+      lab_section: string | null;
+    };
+  }>;
 
-  return (data ?? [])
+  return rows
     .map((row) => {
-      const s = (row as unknown as {
-        students: {
-          id: string;
-          prn: string | null;
-          provisional_no: string | null;
-          application_no: string | null;
-          email: string | null;
-          full_name: string;
-          theory_section: string | null;
-          lab_section: string | null;
-        };
-      }).students;
+      const s = row.students;
       return {
         studentId: s.id,
         prn: s.prn,

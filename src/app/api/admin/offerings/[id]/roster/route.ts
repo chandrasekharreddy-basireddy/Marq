@@ -1,11 +1,15 @@
 import { NextRequest, NextResponse } from "next/server";
+import { z } from "zod";
 import { getSupabaseAdmin } from "@/lib/db/supabase";
 import { requireRoles, jsonError } from "@/lib/auth/guard";
+import { getClientIp, logSecurityEvent } from "@/lib/auth/session";
+import { fetchAllRows } from "@/lib/db/paged";
 import { parseMarksheetBuffer } from "@/lib/parser/sheetParser";
 
 type Ctx = { params: Promise<{ id: string }> };
 
 const MAX_FILE_BYTES = 5 * 1024 * 1024;
+const ALLOWED_EXTENSIONS = new Set([".xlsx", ".xls", ".csv"]);
 const CHUNK = 200;
 
 interface RosterRow {
@@ -42,34 +46,33 @@ function batchYearFor(prn: string | null): number {
  * POST /api/admin/offerings/[id]/roster
  *
  * multipart: file (.xlsx/.xls/.csv), commit ("true" to write, anything else to preview)
- *
- * The same forgiving parser used for marksheets reads the roster: PRN,
- * Provisional No., Application No., Email, Name and Section are recognised
- * wherever they appear, in any column order.
  */
 export async function POST(req: NextRequest, ctx: Ctx) {
   const guard = await requireRoles(req, ["admin", "exam_cell"]);
   if (guard instanceof NextResponse) return guard;
 
   const { id: offeringId } = await ctx.params;
+  if (!z.string().uuid().safeParse(offeringId).success) return jsonError("Invalid offering id.");
   const supabase = getSupabaseAdmin();
 
-  const { data: offering } = await supabase
+  const { data: offering, error: offErr } = await supabase
     .from("course_offerings")
     .select("id, semester, section_label, section_kind, courses!inner(id, code, title, school_code)")
     .eq("id", offeringId)
     .maybeSingle();
 
+  if (offErr) return jsonError("Could not load offering.", 500);
   if (!offering) return jsonError("Offering not found.", 404);
 
   const course = (offering as unknown as { courses: { school_code: string; code: string } }).courses;
   const semester = (offering as { semester: string }).semester;
 
-  const { data: semRow } = await supabase
+  const { data: semRow, error: semErr } = await supabase
     .from("semesters")
     .select("is_locked")
     .eq("name", semester.trim())
     .maybeSingle();
+  if (semErr) return jsonError("Could not check semester lock status.", 500);
   if (semRow?.is_locked) {
     return NextResponse.json({ error: `Semester '${semester}' is frozen. Roster import is closed.` }, { status: 423 });
   }
@@ -85,12 +88,14 @@ export async function POST(req: NextRequest, ctx: Ctx) {
   const commit = String(formData.get("commit") ?? "false") === "true";
   if (!(file instanceof File)) return jsonError("Attach a roster .xlsx, .xls or .csv file.");
   if (file.size === 0 || file.size > MAX_FILE_BYTES) return jsonError("File must be between 1 byte and 5 MB.");
+  const dotIdx = file.name.lastIndexOf(".");
+  const ext = dotIdx >= 0 ? file.name.slice(dotIdx).toLowerCase() : "";
+  if (!ALLOWED_EXTENSIONS.has(ext)) return jsonError("Only .xlsx, .xls, and .csv files are supported.");
 
   const buffer = Buffer.from(await file.arrayBuffer());
 
   let parsed;
   try {
-    // A roster sheet carries identity columns only — no assessment columns.
     parsed = parseMarksheetBuffer(buffer, file.name, { allowZeroAssessments: true });
   } catch (err) {
     return jsonError(err instanceof Error ? err.message : "Could not read the roster file.");
@@ -98,10 +103,10 @@ export async function POST(req: NextRequest, ctx: Ctx) {
 
   const rows: RosterRow[] = parsed.rows
     .map((r) => ({
-      prn: r.prn,
-      provisionalNo: r.provisionalNo,
-      applicationNo: r.applicationNo,
-      email: r.email ? r.email.toLowerCase() : null,
+      prn: r.prn ? r.prn.trim().toUpperCase() : null,
+      provisionalNo: r.provisionalNo ? r.provisionalNo.trim().toUpperCase() : null,
+      applicationNo: r.applicationNo ? r.applicationNo.trim().toUpperCase() : null,
+      email: r.email ? r.email.trim().toLowerCase() : null,
       fullName: r.fullName,
       section: r.section,
     }))
@@ -115,12 +120,12 @@ export async function POST(req: NextRequest, ctx: Ctx) {
 
   for (let i = 0; i < rows.length; i += CHUNK) {
     const slice = rows.slice(i, i + CHUNK);
-    const prns = slice.map((r) => r.prn?.trim().toUpperCase()).filter(Boolean) as string[];
-    const provs = slice.map((r) => r.provisionalNo?.trim().toUpperCase()).filter(Boolean) as string[];
-    const apps = slice.map((r) => r.applicationNo?.trim().toUpperCase()).filter(Boolean) as string[];
-    const emails = slice.map((r) => r.email?.trim().toLowerCase()).filter(Boolean) as string[];
+    const prns = slice.map((r) => r.prn).filter(Boolean) as string[];
+    const provs = slice.map((r) => r.provisionalNo).filter(Boolean) as string[];
+    const apps = slice.map((r) => r.applicationNo).filter(Boolean) as string[];
+    const emails = slice.map((r) => r.email).filter(Boolean) as string[];
 
-    const queries: Array<PromiseLike<{ data: unknown[] | null }>> = [];
+    const queries: Array<PromiseLike<{ data: unknown[] | null; error: unknown }>> = [];
     if (prns.length) queries.push(supabase.from("students").select("id, prn").in("prn", prns));
     if (provs.length) queries.push(supabase.from("students").select("id, provisional_no").in("provisional_no", provs));
     if (apps.length) queries.push(supabase.from("students").select("id, application_no").in("application_no", apps));
@@ -128,6 +133,7 @@ export async function POST(req: NextRequest, ctx: Ctx) {
 
     const results = await Promise.all(queries);
     for (const res of results) {
+      if (res.error) return jsonError("Could not look up existing roster entries.", 500);
       for (const raw of res.data ?? []) {
         const s = raw as { id: string; prn?: string; provisional_no?: string; application_no?: string; email?: string };
         if (s.prn) existing.set(`prn:${s.prn.toUpperCase()}`, s.id);
@@ -138,12 +144,17 @@ export async function POST(req: NextRequest, ctx: Ctx) {
     }
   }
 
-  const { data: enrolmentRows } = await supabase
-    .from("enrollments")
-    .select("student_id")
-    .eq("offering_id", offeringId);
-  for (const row of enrolmentRows ?? []) alreadyEnrolled.add((row as { student_id: string }).student_id);
+  let enrolmentRows: Array<{ id: string; student_id: string }>;
+  try {
+    enrolmentRows = await fetchAllRows<{ id: string; student_id: string }>((from, to) =>
+      supabase.from("enrollments").select("id, student_id").eq("offering_id", offeringId).order("id").range(from, to)
+    );
+  } catch {
+    return jsonError("Could not load existing enrolments.", 500);
+  }
+  for (const row of enrolmentRows) alreadyEnrolled.add(row.student_id);
 
+  const seenNewKeys = new Set<string>();
   const plan: PlannedRow[] = rows.map((row) => {
     const keys = identityKeys(row);
     const found = keys.map((k) => existing.get(k)).find(Boolean);
@@ -151,6 +162,10 @@ export async function POST(req: NextRequest, ctx: Ctx) {
       return { ...row, action: alreadyEnrolled.has(found) ? "skip" : "enrolled", reason: alreadyEnrolled.has(found) ? "already enrolled" : undefined };
     }
     if (!row.fullName) return { ...row, action: "skip", reason: "no name and no match" };
+    if (keys.some((k) => seenNewKeys.has(k))) {
+      return { ...row, action: "skip", reason: "duplicate row in file" };
+    }
+    for (const k of keys) seenNewKeys.add(k);
     return { ...row, action: "create" };
   });
 
@@ -245,9 +260,16 @@ export async function POST(req: NextRequest, ctx: Ctx) {
     const { error } = await supabase
       .from("enrollments")
       .upsert(slice, { onConflict: "student_id,offering_id", ignoreDuplicates: true });
-    if (error) errors.push("enrolments: ");
+    if (error) errors.push("Could not save a batch of enrolments.");
     else enrolled += slice.length;
   }
+
+  await logSecurityEvent(guard.id, "ROSTER_IMPORTED", offeringId, getClientIp(req), {
+    filename: file.name.slice(0, 120),
+    created,
+    enrolled,
+    errors: errors.length,
+  });
 
   return NextResponse.json({
     ok: true,

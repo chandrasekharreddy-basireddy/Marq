@@ -2,10 +2,13 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { getSupabaseAdmin } from "@/lib/db/supabase";
 import { requireRoles, jsonError } from "@/lib/auth/guard";
+import { getClientIp, logSecurityEvent } from "@/lib/auth/session";
 import { resolveOfferingAccess } from "@/lib/auth/offeringAccess";
 import { ownerAssignment, removalClearsOwner } from "@/lib/auth/offeringStaff";
 
 type Ctx = { params: Promise<{ id: string }> };
+
+const uuidSchema = z.string().uuid();
 
 const addSchema = z.object({
   email: z.string().trim().email(),
@@ -18,19 +21,21 @@ export async function GET(req: NextRequest, ctx: Ctx) {
   if (guard instanceof NextResponse) return guard;
 
   const { id } = await ctx.params;
+  if (!uuidSchema.safeParse(id).success) return jsonError("Invalid offering id.");
   const supabase = getSupabaseAdmin();
 
-  const { data: offering } = await supabase
+  const { data: offering, error: readErr } = await supabase
     .from("course_offerings")
     .select("id, faculty_user_id, courses!inner(school_code)")
     .eq("id", id)
     .maybeSingle();
+  if (readErr) return jsonError("Could not read the offering.", 500);
   if (!offering) return jsonError("Offering not found.", 404);
 
   const schoolCode = (offering.courses as unknown as { school_code: string } | null)?.school_code ?? null;
   const access = await resolveOfferingAccess(
     guard.id,
-    guard.role as never,
+    guard.role,
     { id: offering.id as string, faculty_user_id: offering.faculty_user_id as string | null, school_code: schoolCode },
     guard.schoolCode
   );
@@ -68,12 +73,13 @@ export async function GET(req: NextRequest, ctx: Ctx) {
   }, { headers: { "Cache-Control": "no-store, private" } });
 }
 
-/** POST — add a co-teacher by email (co-teaching, 2.3). */
+/** POST — add a co-teacher or TA by email (co-teaching, 2.3). */
 export async function POST(req: NextRequest, ctx: Ctx) {
   const guard = await requireRoles(req, ["admin", "exam_cell"]);
   if (guard instanceof NextResponse) return guard;
 
   const { id } = await ctx.params;
+  if (!uuidSchema.safeParse(id).success) return jsonError("Invalid offering id.");
   const body = await req.json().catch(() => null);
   const parsed = addSchema.safeParse(body);
   if (!parsed.success) return jsonError("A valid email is required.");
@@ -81,31 +87,19 @@ export async function POST(req: NextRequest, ctx: Ctx) {
   const supabase = getSupabaseAdmin();
   const email = parsed.data.email.toLowerCase();
 
-  const { data: user } = await supabase
+  const { data: user, error: userErr } = await supabase
     .from("users")
-    .select("id, role, full_name, email")
+    .select("id, role, full_name, email, is_active")
     .eq("email", email)
     .maybeSingle();
 
+  if (userErr) return jsonError("Could not look up account.", 500);
   if (!user) return jsonError(`${email} has no account yet. They must sign up first.`);
+  if (!user.is_active) return jsonError(`${email} is deactivated and cannot teach an offering.`);
   if (!["faculty", "ta", "admin", "dean"].includes(user.role as string)) {
     return jsonError(`${email} is a ${user.role} account and cannot teach an offering.`);
   }
 
-  if (user.role === "ta") {
-    const { error } = await supabase
-      .from("offering_tas")
-      .upsert({ offering_id: id, ta_user_id: user.id, assigned_by: guard.id }, { onConflict: "offering_id,ta_user_id" });
-    if (error) return jsonError("Could not assign TA: ", 500);
-    return NextResponse.json({ ok: true, kind: "ta", user });
-  }
-
-  // `role: "owner"` names a new owner of the offering, so it has to move the
-  // column as well as write the staff row — and take the previous owner's
-  // `owner` row away, exactly as PATCH /api/admin/offerings/[id] does. Writing
-  // only the row left two owners of record: the old one still first in every
-  // access check through `faculty_user_id`, the new one granted co-teacher
-  // rights behind a screen that called them the owner.
   const { data: offering, error: readErr } = await supabase
     .from("course_offerings")
     .select("id, faculty_user_id")
@@ -113,6 +107,19 @@ export async function POST(req: NextRequest, ctx: Ctx) {
     .maybeSingle();
   if (readErr) return jsonError("Could not read the offering.", 500);
   if (!offering) return jsonError("Offering not found.", 404);
+
+  if (user.role === "ta") {
+    const { error } = await supabase
+      .from("offering_tas")
+      .upsert({ offering_id: id, ta_user_id: user.id, assigned_by: guard.id }, { onConflict: "offering_id,ta_user_id" });
+    if (error) return jsonError("Could not assign TA.", 500);
+    await logSecurityEvent(guard.id, "OFFERING_TA_ASSIGNED", id, getClientIp(req), { taUserId: user.id });
+    return NextResponse.json({
+      ok: true,
+      kind: "ta",
+      user: { id: user.id, role: user.role, full_name: user.full_name, email: user.email },
+    });
+  }
 
   const plan = ownerAssignment({
     requestedRole: parsed.data.role,
@@ -160,7 +167,17 @@ export async function POST(req: NextRequest, ctx: Ctx) {
     }
   }
 
-  return NextResponse.json({ ok: true, kind: "instructor", user });
+  await logSecurityEvent(guard.id, "OFFERING_FACULTY_ASSIGNED", id, getClientIp(req), {
+    targetUserId: user.id,
+    roleInOffering: plan.roleInOffering,
+    detachedPreviousOwnerId: plan.detachPreviousOwnerId,
+  });
+
+  return NextResponse.json({
+    ok: true,
+    kind: "instructor",
+    user: { id: user.id, role: user.role, full_name: user.full_name, email: user.email },
+  });
 }
 
 /** DELETE — remove an instructor or TA by ?userId=. */
@@ -169,8 +186,9 @@ export async function DELETE(req: NextRequest, ctx: Ctx) {
   if (guard instanceof NextResponse) return guard;
 
   const { id } = await ctx.params;
+  if (!uuidSchema.safeParse(id).success) return jsonError("Invalid offering id.");
   const userId = req.nextUrl.searchParams.get("userId");
-  if (!userId) return jsonError("userId is required.");
+  if (!userId || !uuidSchema.safeParse(userId).success) return jsonError("A valid userId is required.");
 
   const supabase = getSupabaseAdmin();
 
@@ -190,10 +208,6 @@ export async function DELETE(req: NextRequest, ctx: Ctx) {
     return jsonError("Could not remove that assignment.", 500);
   }
 
-  // Removing the owner from the staff list used to leave
-  // course_offerings.faculty_user_id in place, so the screen showed an offering
-  // with no instructors while the "removed" owner still held every right this
-  // route was meant to take away. Clear the column with the row.
   const ownerCleared = removalClearsOwner({
     userId,
     currentOwnerId: offering.faculty_user_id as string | null,
@@ -207,6 +221,11 @@ export async function DELETE(req: NextRequest, ctx: Ctx) {
       return jsonError("The staff row was removed, but the offering still names its owner. Retry.", 500);
     }
   }
+
+  await logSecurityEvent(guard.id, "OFFERING_STAFF_REMOVED", id, getClientIp(req), {
+    removedUserId: userId,
+    ownerCleared,
+  });
 
   return NextResponse.json({ ok: true, ownerCleared });
 }

@@ -5,7 +5,7 @@
  * ta         — drafts marks for offerings they are assigned to
  * faculty    — full control of their offerings
  * hod        — read-only oversight of their own school, can freeze semesters
- * exam_cell  — read-only oversight of every school, roster import, staff list
+ * exam_cell  — read-only oversight of every school, roster import
  * admin      — everything
  */
 
@@ -33,9 +33,9 @@ export function canManageAcademics(role: Role): boolean {
   return role === "admin" || role === "exam_cell";
 }
 
-/** Staff allowlist and role changes. */
+/** Staff allowlist and role changes (admin only per C-06). */
 export function canManageStaff(role: Role): boolean {
-  return role === "admin" || role === "exam_cell";
+  return role === "admin";
 }
 
 /** Semester freeze / archive. */

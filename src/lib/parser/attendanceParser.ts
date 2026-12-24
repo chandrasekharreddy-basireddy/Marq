@@ -55,7 +55,12 @@ export function isAttendanceWorkbook(buffer: ArrayBuffer | Buffer, filename: str
   if (/(^|[^a-z])(attendance|att)([^a-z]|$)/i.test(filename)) {
     return true;
   }
-  const wb = XLSX.read(buffer, { type: "buffer", sheetRows: 10 });
+  let wb: XLSX.WorkBook;
+  try {
+    wb = XLSX.read(buffer, { type: "buffer", sheetRows: 10 });
+  } catch {
+    return false;
+  }
   const sheet = wb.Sheets[wb.SheetNames[0]];
   if (!sheet) return false;
   const rows = XLSX.utils.sheet_to_json<unknown[]>(sheet, { header: 1, defval: "" });

@@ -39,7 +39,7 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  if (!/^[A-Z0-9_-]{3,40}$/.test(value)) {
+  if (!/^[A-Z0-9][A-Z0-9/_.-]{2,59}$/.test(value)) {
     return jsonError("That does not look like a PRN. Check the number on your ID card.");
   }
 
@@ -58,11 +58,12 @@ export async function POST(req: NextRequest) {
   }
   let row: RosterRow | null = null;
   for (const column of ["prn", "provisional_no", "application_no"]) {
-    const { data } = await supabase
+    const { data, error: findErr } = await supabase
       .from("students")
       .select("id, prn, email, user_id, full_name, school_code")
       .eq(column, value)
       .limit(1);
+    if (findErr) return jsonError("Could not look up roster record.", 500);
     if (data?.[0]) {
       row = data[0] as RosterRow;
       break;
@@ -95,12 +96,19 @@ export async function POST(req: NextRequest) {
 
   const { data: updated, error } = await supabase
     .from("students")
-    .update({ user_id: guard.id, email: row.email ?? guard.email })
+    .update({ user_id: guard.id, email: row.email })
     .eq("id", row.id)
+    .is("user_id", null)
     .select("id, prn, full_name, school_code")
-    .single();
+    .maybeSingle();
 
-  if (error || !updated) return jsonError("Could not link your record. Try again.", 500);
+  if (error) return jsonError("Could not link your record. Try again.", 500);
+  if (!updated) {
+    return NextResponse.json(
+      { error: "That PRN was just linked to another account. Contact the exam cell." },
+      { status: 409 }
+    );
+  }
 
   await logSecurityEvent(guard.id, "STUDENT_CLAIM_SUCCESS", `prn:${value}`, getClientIp(req));
 

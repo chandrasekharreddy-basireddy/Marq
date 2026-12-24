@@ -40,6 +40,7 @@ export function MarqApp() {
 
   const fetchSession = useCallback(async () => {
     setLoading(true);
+    setSessionError(null);
     try {
       const res = await fetch("/api/auth/me", { cache: "no-store" });
       if (!res.ok) {
@@ -55,6 +56,7 @@ export function MarqApp() {
       setUser(data.user ?? null);
     } catch {
       setUser(null);
+      setSessionError("Could not reach the portal. Check your connection and refresh.");
     } finally {
       setLoading(false);
     }
@@ -110,6 +112,16 @@ export function MarqApp() {
   if (!activeUser) {
     return (
       <div className="min-h-screen bg-canvas">
+        {sessionError && (
+          <div
+            role="alert"
+            className="mx-auto max-w-md px-4 pt-4 text-center text-sm text-danger"
+          >
+            <div className="rounded-lg border border-danger/30 bg-danger/10 px-4 py-2.5">
+              {sessionError}
+            </div>
+          </div>
+        )}
         <AuthGate onAuthenticated={fetchSession} />
         <PwaManager />
       </div>

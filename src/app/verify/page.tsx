@@ -10,7 +10,7 @@ export default async function VerifyTranscriptPage({
   searchParams: Promise<{ token?: string }>;
 }) {
   const { token: rawToken = "" } = await searchParams;
-  const token = rawToken || "";
+  const token = typeof rawToken === "string" && rawToken.length <= 2000 ? rawToken : "";
   const result = token ? verifyTranscriptToken(token) : { valid: false };
 
   // CGPA is a 10-point score, not a percentage: the PDF transcript carries a

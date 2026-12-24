@@ -83,29 +83,34 @@ export async function POST(req: NextRequest) {
   // The email is now proven, so it is safe to attach a roster row.
   if (user.role === "student") {
     try {
-      await linkOrCreateStudent({
+      const linked = await linkOrCreateStudent({
         userId: user.id,
         email: user.email,
         fullName: user.full_name,
         prn: (user as { pending_prn?: string | null }).pending_prn ?? null,
         schoolCode: user.school_code,
       });
+      if (linked.linked || linked.pendingClaims > 0) {
+        await supabase.from("users").update({ pending_prn: null }).eq("id", user.id);
+      }
     } catch {
-      // Never block sign-in on this; the portal offers a claim flow instead.
+      // Never block sign-in on this; retain pending_prn and let the portal claim flow retry.
     }
-    await supabase.from("users").update({ pending_prn: null }).eq("id", user.id);
   }
 
-  const res = NextResponse.json({
-    ok: true,
-    user: {
-      id: user.id,
-      email: user.email,
-      fullName: user.full_name,
-      role: user.role,
-      schoolCode: user.school_code,
+  const res = NextResponse.json(
+    {
+      ok: true,
+      user: {
+        id: user.id,
+        email: user.email,
+        fullName: user.full_name,
+        role: user.role,
+        schoolCode: user.school_code,
+      },
     },
-  });
+    { headers: { "Cache-Control": "no-store, private" } }
+  );
   await createSessionCookie(res, user.id, req);
   await logSecurityEvent(user.id, "AUTH_EMAIL_VERIFIED", email, ip);
   return res;

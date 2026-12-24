@@ -2,7 +2,10 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { getSupabaseAdmin } from "@/lib/db/supabase";
 import { requireRoles, jsonError } from "@/lib/auth/guard";
+import { getClientIp, logSecurityEvent } from "@/lib/auth/session";
 import { ownerToDetach } from "@/lib/auth/offeringStaff";
+
+const uuidSchema = z.string().uuid();
 
 const patchSchema = z.object({
   sectionLabel: z.string().trim().min(1).max(40).optional(),
@@ -19,6 +22,7 @@ export async function PATCH(req: NextRequest, ctx: Ctx) {
   if (guard instanceof NextResponse) return guard;
 
   const { id } = await ctx.params;
+  if (!uuidSchema.safeParse(id).success) return jsonError("Invalid offering id.");
   const body = await req.json().catch(() => null);
   const parsed = patchSchema.safeParse(body);
   if (!parsed.success) return jsonError(parsed.error.issues[0]?.message || "Invalid update.");
@@ -29,9 +33,6 @@ export async function PATCH(req: NextRequest, ctx: Ctx) {
   if (parsed.data.sectionKind) update.section_kind = parsed.data.sectionKind;
   if (parsed.data.isCrossSchool !== undefined) update.is_cross_school = parsed.data.isCrossSchool;
 
-  // The owner lives in two places: this column, which every access check reads
-  // first, and an offering_faculty row with role `owner`. Read the current one
-  // so the previous owner can be detached once the new one is in place.
   const { data: current, error: readErr } = await supabase
     .from("course_offerings")
     .select("id, faculty_user_id")
@@ -48,12 +49,14 @@ export async function PATCH(req: NextRequest, ctx: Ctx) {
       nextOwnerId = null;
     } else {
       const email = parsed.data.facultyEmail.toLowerCase();
-      const { data: facultyUser } = await supabase
+      const { data: facultyUser, error: userErr } = await supabase
         .from("users")
-        .select("id, role")
+        .select("id, role, is_active")
         .eq("email", email)
         .maybeSingle();
+      if (userErr) return jsonError("Could not look up faculty account.", 500);
       if (!facultyUser) return jsonError(`No account exists for ${email} yet.`);
+      if (!facultyUser.is_active) return jsonError(`${email} is deactivated and cannot own an offering.`);
       if (!["faculty", "admin", "dean"].includes(facultyUser.role as string)) {
         return jsonError(`${email} is not a faculty account.`);
       }
@@ -68,9 +71,6 @@ export async function PATCH(req: NextRequest, ctx: Ctx) {
   if (error) return jsonError("Could not update offering.", 500);
 
   if (parsed.data.facultyEmail && nextOwnerId) {
-    // The owner's staff row is written after the column, so a failure here is
-    // reported rather than leaving the column pointing at someone the staff list
-    // does not show.
     const { error: staffErr } = await supabase
       .from("offering_faculty")
       .upsert(
@@ -85,9 +85,6 @@ export async function PATCH(req: NextRequest, ctx: Ctx) {
     }
   }
 
-  // A reassignment used to stop at the column: the previous owner kept their
-  // `owner` staff row, and resolveOfferingAccess grants every right that row
-  // implies — marks, upload, publish — to a course they no longer teach.
   const detach = ownerToDetach({
     currentOwnerId: current.faculty_user_id as string | null,
     nextOwnerId,
@@ -106,6 +103,12 @@ export async function PATCH(req: NextRequest, ctx: Ctx) {
     }
   }
 
+  await logSecurityEvent(guard.id, "OFFERING_UPDATED", id, getClientIp(req), {
+    previousOwnerId: current.faculty_user_id,
+    nextOwnerId,
+    sectionLabel: parsed.data.sectionLabel ?? null,
+  });
+
   return NextResponse.json({ ok: true });
 }
 
@@ -115,20 +118,23 @@ export async function DELETE(req: NextRequest, ctx: Ctx) {
   if (guard instanceof NextResponse) return guard;
 
   const { id } = await ctx.params;
+  if (!uuidSchema.safeParse(id).success) return jsonError("Invalid offering id.");
   const supabase = getSupabaseAdmin();
 
-  const { data: offering } = await supabase
+  const { data: offering, error: readErr } = await supabase
     .from("course_offerings")
     .select("id, semester, courses!inner(code, title)")
     .eq("id", id)
     .maybeSingle();
+  if (readErr) return jsonError("Could not read offering.", 500);
   if (!offering) return jsonError("Offering not found.", 404);
 
-  const { data: sem } = await supabase
+  const { data: sem, error: semErr } = await supabase
     .from("semesters")
     .select("is_locked")
     .eq("name", (offering as { semester: string }).semester.trim())
     .maybeSingle();
+  if (semErr) return jsonError("Could not check semester lock status.", 500);
   if (sem?.is_locked) {
     return NextResponse.json(
       { error: "This semester is frozen. Unfreeze it before deleting an offering." },
@@ -137,7 +143,11 @@ export async function DELETE(req: NextRequest, ctx: Ctx) {
   }
 
   const { error } = await supabase.from("course_offerings").delete().eq("id", id);
-  if (error) return jsonError("Could not delete offering: ", 500);
+  if (error) return jsonError("Could not delete offering.", 500);
+
+  await logSecurityEvent(guard.id, "OFFERING_DELETED", id, getClientIp(req), {
+    semester: (offering as { semester: string }).semester,
+  });
 
   return NextResponse.json({ ok: true });
 }

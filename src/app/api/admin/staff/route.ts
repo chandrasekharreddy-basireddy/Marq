@@ -20,10 +20,13 @@ export async function POST(req: NextRequest) {
   }
 
   const user = await getSessionUser();
+  if (!user) {
+    return NextResponse.json({ error: "Authentication required." }, { status: 401 });
+  }
   // Policy: only an administrator changes roles. The exam cell oversees results,
   // not the staff directory — it could previously demote admins and deans.
-  if (!user || user.role !== "admin") {
-    return NextResponse.json({ error: "Admin or Exam Cell access required." }, { status: 403 });
+  if (user.role !== "admin") {
+    return NextResponse.json({ error: "Administrator access required." }, { status: 403 });
   }
 
   let body: unknown;
@@ -38,14 +41,6 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Valid SaiU email and role required." }, { status: 400 });
   }
 
-  // Only an admin may create oversight roles, and nobody may change their own.
-  const OVERSIGHT = ["admin", "dean", "exam_cell"];
-  if (user.role !== "admin" && OVERSIGHT.includes(parsed.data.assignedRole)) {
-    return NextResponse.json(
-      { error: "Only an administrator can assign oversight roles." },
-      { status: 403 }
-    );
-  }
   if (parsed.data.email.trim().toLowerCase() === user.email.toLowerCase()) {
     return NextResponse.json({ error: "You cannot change your own role." }, { status: 403 });
   }
@@ -57,7 +52,8 @@ export async function POST(req: NextRequest) {
 
   const email = domainCheck.normalizedEmail;
   const supabase = getSupabaseAdmin();
-  const schoolCode = parsed.data.schoolCode ?? domainCheck.schoolCode ?? null;
+  const requestedSchool = parsed.data.schoolCode?.trim().toUpperCase() || undefined;
+  const schoolCode = requestedSchool ?? domainCheck.schoolCode ?? null;
 
   const { error } = await supabase.from("staff_allowlist").upsert(
     {

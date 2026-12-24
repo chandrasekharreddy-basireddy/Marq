@@ -7,7 +7,11 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Invalid request origin." }, { status: 403 });
   }
   if (!isDemoMode()) {
-    await revokeCurrentSession();
+    try {
+      await revokeCurrentSession();
+    } catch (err) {
+      console.error("[logout] revokeCurrentSession failed:", err);
+    }
   }
   const res = NextResponse.json({ ok: true });
   clearSessionCookie(res);

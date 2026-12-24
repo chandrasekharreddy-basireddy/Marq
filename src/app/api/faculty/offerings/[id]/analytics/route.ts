@@ -43,7 +43,7 @@ export async function GET(req: NextRequest, ctx: Ctx) {
   // with the check: without it every offering looked like the Dean's own.
   const access = await resolveOfferingAccess(
     guard.id,
-    guard.role as never,
+    guard.role,
     {
       id: offering.id,
       faculty_user_id: offering.facultyUserId,

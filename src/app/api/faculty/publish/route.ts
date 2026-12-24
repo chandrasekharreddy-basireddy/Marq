@@ -1,4 +1,4 @@
-import { NextRequest, NextResponse } from "next/server";
+import { NextRequest, NextResponse, after } from "next/server";
 import { z } from "zod";
 import { getClientIp, getSessionUser, logSecurityEvent, verifyCsrfOrigin } from "@/lib/auth/session";
 import { getSupabaseAdmin, isDemoMode } from "@/lib/db/supabase";
@@ -16,6 +16,8 @@ import { computeCourseResult, isTermFinal, summariseLockedTerm } from "@/lib/aca
 import { fetchAllRows } from "@/lib/db/paged";
 
 export const maxDuration = 60;
+
+const ID_CHUNK = 100;
 
 /** One locked `course_results` row, as the snapshot reads it back. */
 interface LockedResultRow {
@@ -86,7 +88,7 @@ export async function POST(req: NextRequest) {
   }
 
   const supabase = getSupabaseAdmin();
-  const { data: assessment } = await supabase
+  const { data: assessment, error: readErr } = await supabase
     .from("assessments")
     .select(
       "id, title, workflow_state, status, submission_deadline, course_offerings!inner(id, faculty_user_id, semester, section_label, courses!inner(code, title, school_code))"
@@ -94,6 +96,7 @@ export async function POST(req: NextRequest) {
     .eq("id", parsed.data.assessmentId)
     .maybeSingle();
 
+  if (readErr) return NextResponse.json({ error: "Could not load assessment." }, { status: 500 });
   if (!assessment) return NextResponse.json({ error: "Assessment not found." }, { status: 404 });
 
   const offering = assessment.course_offerings as unknown as {
@@ -104,8 +107,12 @@ export async function POST(req: NextRequest) {
     courses: { code: string; title: string; school_code: string };
   };
 
-  // Teaching access first; oversight roles are handled by the transition table.
-  if (user.role === "faculty" || user.role === "ta") {
+  if (!["faculty", "ta", "dean", "admin", "exam_cell"].includes(user.role)) {
+    return NextResponse.json({ error: "You cannot change marks for this offering." }, { status: 403 });
+  }
+
+  // Shared fail-closed access check: handles faculty/TA assignments and Dean school scope.
+  if (user.role === "faculty" || user.role === "ta" || user.role === "dean") {
     const access = await resolveOfferingAccess(
       user.id,
       user.role,
@@ -113,27 +120,23 @@ export async function POST(req: NextRequest) {
       user.schoolCode
     );
     if (!access.allowed) {
-      return NextResponse.json({ error: "You are not assigned to this course offering." }, { status: 403 });
+      return NextResponse.json(
+        { error: user.role === "dean" ? "This offering belongs to another school." : "You are not assigned to this course offering." },
+        { status: 403 }
+      );
     }
-  }
-  if (user.role === "dean") {
-    const sameSchool =
-      (user.schoolCode ?? "").toUpperCase() === (offering.courses?.school_code ?? "").toUpperCase();
-    if (!sameSchool) {
-      return NextResponse.json({ error: "This offering belongs to another school." }, { status: 403 });
-    }
-  }
-  if (!["faculty", "ta", "dean", "admin", "exam_cell"].includes(user.role)) {
-    return NextResponse.json({ error: "You cannot change marks for this offering." }, { status: 403 });
   }
 
-  // A frozen semester accepts no new results and no rewritten weights.
+  // A frozen semester accepts no new results and no rewritten weights. Fail closed on error.
   {
-    const { data: term } = await supabase
+    const { data: term, error: termErr } = await supabase
       .from("semesters")
       .select("is_locked")
       .eq("name", offering.semester.trim())
       .maybeSingle();
+    if (termErr) {
+      return NextResponse.json({ error: "Could not check semester lock status." }, { status: 500 });
+    }
     if (term?.is_locked) {
       return NextResponse.json(
         { error: `${offering.semester} is frozen. Ask the exam cell to reopen it.` },
@@ -206,13 +209,47 @@ export async function POST(req: NextRequest) {
   });
 
   // Publishing is the moment results become official: snapshot them and tell
-  // the students. Everything after this reads the snapshot, not live marks.
+  // the students. Unpublishing recalls those results, so invalidate the locked
+  // snapshot so transcripts stop serving retracted grades.
   if (parsed.data.action === "published") {
     await snapshotResults(offering.id, offering.semester.trim(), user.id);
     await notifyStudents(offering, assessment.id as string, assessment.title as string);
+  } else if (from === "published" && parsed.data.action === "approved") {
+    await invalidateOfferingSnapshot(offering.id, offering.semester.trim());
   }
 
   return NextResponse.json({ ok: true, state: parsed.data.action });
+}
+
+function chunkIds(ids: string[], size: number = ID_CHUNK): string[][] {
+  const out: string[][] = [];
+  for (let i = 0; i < ids.length; i += size) out.push(ids.slice(i, i + size));
+  return out;
+}
+
+async function invalidateOfferingSnapshot(offeringId: string, semester: string) {
+  const supabase = getSupabaseAdmin();
+  try {
+    const affected = await fetchAllRows<{ student_id: string }>((from, to) =>
+      supabase
+        .from("course_results")
+        .select("student_id")
+        .eq("offering_id", offeringId)
+        .order("student_id")
+        .range(from, to)
+    );
+    await supabase.from("course_results").delete().eq("offering_id", offeringId);
+    const studentIds = Array.from(new Set(affected.map((r) => r.student_id)));
+    for (const slice of chunkIds(studentIds)) {
+      await supabase
+        .from("semester_results")
+        .update({ sgpa: null, is_complete: false, computed_at: new Date().toISOString() })
+        .in("student_id", slice)
+        .eq("semester", semester);
+    }
+  } catch (err) {
+    console.error("Failed to invalidate offering snapshot", offeringId, err);
+  }
 }
 
 async function snapshotResults(offeringId: string, semester: string, actorId: string) {
@@ -244,7 +281,13 @@ async function snapshotResults(offeringId: string, semester: string, actorId: st
     });
 
     if (rows.length > 0) {
-      await supabase.from("course_results").upsert(rows, { onConflict: "student_id,offering_id" });
+      const { error: crErr } = await supabase
+        .from("course_results")
+        .upsert(rows, { onConflict: "student_id,offering_id" });
+      if (crErr) {
+        console.error("course_results upsert failed", offeringId, crErr.message);
+        return;
+      }
 
       const byStudent = new Map<string, typeof rows>();
       for (const row of rows) {
@@ -256,48 +299,51 @@ async function snapshotResults(offeringId: string, semester: string, actorId: st
       // semester, not just this offering — otherwise publishing one subject
       // overwrites the semester result with a single course.
       const studentIds = Array.from(byStudent.keys());
-      // 400 students × 6 courses is 2400 locked rows; PostgREST returns 1000 and
-      // says nothing, so the missing courses made every term look unfinished and
-      // the SGPA stayed null. Page the read, ordered by the unique pair.
-      const allLocked = await fetchAllRows<LockedResultRow>((from, to) =>
-        supabase
-          .from("course_results")
-          .select("student_id, offering_id, pct, grade, grade_points, credits, is_complete, semester")
-          .in("student_id", studentIds)
-          .eq("semester", semester.trim())
-          .order("student_id")
-          .order("offering_id")
-          .range(from, to)
-      );
+      const allLocked: LockedResultRow[] = [];
+      for (const sSlice of chunkIds(studentIds)) {
+        const batch = await fetchAllRows<LockedResultRow>((from, to) =>
+          supabase
+            .from("course_results")
+            .select("student_id, offering_id, pct, grade, grade_points, credits, is_complete, semester")
+            .in("student_id", sSlice)
+            .eq("semester", semester.trim())
+            .order("student_id")
+            .order("offering_id")
+            .range(from, to)
+        );
+        allLocked.push(...batch);
+      }
 
       // What the student is actually enrolled in for this term: a locked SGPA is
       // only final when it covers all of it.
-      const { data: semesterOfferings } = await supabase
-        .from("course_offerings")
-        .select("id")
-        .eq("semester", semester.trim());
-      const offeringIds = (semesterOfferings ?? []).map((o) => o.id as string);
-      const enrolled =
-        offeringIds.length > 0
-          ? await fetchAllRows<{ student_id: string; offering_id: string }>((from, to) =>
-              supabase
-                .from("enrollments")
-                .select("student_id, offering_id")
-                .in("student_id", studentIds)
-                .in("offering_id", offeringIds)
-                .order("student_id")
-                .order("offering_id")
-                .range(from, to)
-            )
-          : [];
+      const semesterOfferings = await fetchAllRows<{ id: string }>((from, to) =>
+        supabase
+          .from("course_offerings")
+          .select("id")
+          .eq("semester", semester.trim())
+          .order("id")
+          .range(from, to)
+      );
+      const offeringIds = semesterOfferings.map((o) => o.id);
+      const enrolled: Array<{ student_id: string; offering_id: string }> = [];
+      for (const sSlice of chunkIds(studentIds)) {
+        for (const oSlice of chunkIds(offeringIds)) {
+          const batch = await fetchAllRows<{ student_id: string; offering_id: string }>((from, to) =>
+            supabase
+              .from("enrollments")
+              .select("student_id, offering_id")
+              .in("student_id", sSlice)
+              .in("offering_id", oSlice)
+              .order("student_id")
+              .order("offering_id")
+              .range(from, to)
+          );
+          enrolled.push(...batch);
+        }
+      }
 
       const semRows = Array.from(byStudent.entries()).map(([studentId, own]) => {
         const list2 = allLocked.filter((r) => r.student_id === studentId);
-        // The locked rows are the snapshot. They carry the grade points and
-        // credits, so the SGPA is read off them directly: handing hollow
-        // course shells to computeSemesterResults made it recompute each course
-        // from an empty mark list, score it null, find nothing complete and
-        // return a null SGPA — every term stayed open for good.
         const locked = (list2.length > 0 ? list2 : own).map((r) => ({
           offeringId: r.offering_id ?? offeringId,
           credits: r.credits ?? null,
@@ -312,9 +358,6 @@ async function snapshotResults(offeringId: string, semester: string, actorId: st
         return {
           student_id: studentId,
           semester,
-          // Null rather than a number nobody can defend: the transcript shows
-          // "incomplete" instead of a fabricated SGPA. A term is final only
-          // once every enrolled course is locked and complete (policy C-05).
           sgpa: final ? summary.sgpa : null,
           credits_earned: summary.creditsEarned,
           is_complete: final && summary.sgpa !== null,
@@ -322,10 +365,26 @@ async function snapshotResults(offeringId: string, semester: string, actorId: st
           locked_at: new Date().toISOString(),
         };
       });
-      await supabase.from("semester_results").upsert(semRows, { onConflict: "student_id,semester" });
+      const { error: srErr } = await supabase
+        .from("semester_results")
+        .upsert(semRows, { onConflict: "student_id,semester" });
+      if (srErr) {
+        console.error("semester_results upsert failed", offeringId, srErr.message);
+      }
     }
+  } catch (err) {
+    // A snapshot failure must not undo a legitimate publish, but must be observable.
+    console.error("snapshotResults failed", offeringId, err);
+  }
+}
+
+function canSendCronSecret(baseUrl: string): boolean {
+  try {
+    const parsed = new URL(baseUrl);
+    if (parsed.protocol === "https:") return true;
+    return parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1";
   } catch {
-    // A snapshot failure must not undo a legitimate publish.
+    return false;
   }
 }
 
@@ -335,13 +394,24 @@ async function notifyStudents(
   assessmentTitle: string
 ) {
   const supabase = getSupabaseAdmin();
-  const { data } = await supabase
-    .from("enrollments")
-    .select("students!inner(user_id, full_name, email)")
-    .eq("offering_id", offering.id);
+  let data: Array<{ students: { user_id: string | null; full_name: string; email: string | null } }>;
+  try {
+    const raw = await fetchAllRows<Record<string, unknown>>((from, to) =>
+      supabase
+        .from("enrollments")
+        .select("id, students!inner(user_id, full_name, email)")
+        .eq("offering_id", offering.id)
+        .order("id")
+        .range(from, to)
+    );
+    data = raw as unknown as typeof data;
+  } catch (err) {
+    console.error("notifyStudents enrolment load failed", offering.id, assessmentId, err);
+    return;
+  }
 
-  const recipients = (data ?? [])
-    .map((row) => (row as unknown as { students: { user_id: string | null; full_name: string; email: string | null } }).students)
+  const recipients = data
+    .map((row) => row.students)
     .filter((s) => s.user_id);
 
   if (recipients.length === 0) return;
@@ -360,7 +430,7 @@ async function notifyStudents(
       appUrl,
     });
     return {
-      to_email: (r as { email?: string | null }).email ?? "",
+      to_email: r.email ?? "",
       to_name: r.full_name,
       template_type: "marks_published",
       subject: mail.subject,
@@ -370,14 +440,25 @@ async function notifyStudents(
   }).filter((r) => r.to_email);
 
   if (rows.length > 0) {
-    await supabase.from("email_queue").insert(rows);
-    // Drain straight away so mail is not held until the nightly cron. Best
-    // effort: if this fails the cron still picks the rows up.
-    const appUrl = process.env.APP_URL || "";
-    if (appUrl) {
-      void fetch(`${appUrl}/api/cron/drain-email`, {
-        headers: process.env.CRON_SECRET ? { authorization: `Bearer ${process.env.CRON_SECRET}` } : {},
-      }).catch(() => undefined);
+    const { error: qErr } = await supabase.from("email_queue").insert(rows);
+    if (qErr) {
+      console.error("email_queue insert failed", offering.id, qErr.message);
+    } else {
+      // Drain after sending the HTTP response so the serverless worker stays
+      // alive for the kick without blocking the instructor's publish request.
+      const configuredUrl = (process.env.APP_URL || "").replace(/\/$/, "");
+      if (configuredUrl && process.env.CRON_SECRET && canSendCronSecret(configuredUrl)) {
+        const secret = process.env.CRON_SECRET;
+        after(async () => {
+          try {
+            await fetch(`${configuredUrl}/api/cron/drain-email`, {
+              headers: { authorization: `Bearer ${secret}` },
+            });
+          } catch {
+            // Best-effort: the scheduled cron picks up queued rows.
+          }
+        });
+      }
     }
   }
 

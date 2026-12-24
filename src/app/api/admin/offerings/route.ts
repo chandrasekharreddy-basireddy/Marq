@@ -2,7 +2,10 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { getSupabaseAdmin } from "@/lib/db/supabase";
 import { requireRoles, jsonError } from "@/lib/auth/guard";
+import { getClientIp, logSecurityEvent } from "@/lib/auth/session";
 import { fetchAllRows } from "@/lib/db/paged";
+
+const ID_CHUNK = 100;
 
 const offeringSchema = z.object({
   courseId: z.string().uuid(),
@@ -23,63 +26,67 @@ export async function GET(req: NextRequest) {
   const user = guard;
 
   const supabase = getSupabaseAdmin();
-  if (user.role === "dean" && !user.schoolCode) {
+  if (user.role === "dean" && !user.schoolCode?.trim()) {
     return jsonError("Your account has no school assigned. Ask an administrator.", 403);
   }
-  const schoolFilter = user.role === "dean" ? user.schoolCode : null;
+  const schoolFilter = user.role === "dean" ? user.schoolCode!.trim().toUpperCase() : null;
 
-  let query = supabase
-    .from("course_offerings")
-    .select(
-      "id, semester, section_label, section_kind, is_cross_school, faculty_user_id, created_at, courses!inner(id, code, title, school_code, credits, course_type), faculty:users!faculty_user_id(id, email, full_name)"
-    )
-    .order("semester", { ascending: false });
-
-  if (schoolFilter) query = query.eq("courses.school_code", schoolFilter);
-
-  const { data: offerings, error } = await query;
-  if (error) return jsonError("Could not load offerings.", 500);
-
-  // Both counts are aggregate reads over the whole institution. PostgREST caps a
-  // response at 1000 rows and truncates silently (H-40), so an offering past the
-  // cap reported 0 students and 0 published assessments on the admin screen.
-  let enrolments: Array<{ id: string; offering_id: string }>;
-  let assessments: Array<{ id: string; offering_id: string; status: string }>;
+  let offerings: Array<{
+    id: string;
+    semester: string;
+    section_label: string;
+    section_kind: string;
+    is_cross_school: boolean;
+    faculty_user_id: string | null;
+    courses: { id: string; code: string; title: string; school_code: string; credits: number; course_type: string };
+    faculty: { id: string; email: string; full_name: string } | null;
+  }>;
   try {
-    [enrolments, assessments] = await Promise.all([
-      fetchAllRows<{ id: string; offering_id: string }>((from, to) =>
-        supabase.from("enrollments").select("id, offering_id").order("id").range(from, to)
-      ),
-      fetchAllRows<{ id: string; offering_id: string; status: string }>((from, to) =>
-        supabase.from("assessments").select("id, offering_id, status").order("id").range(from, to)
-      ),
-    ]);
+    const raw = await fetchAllRows<Record<string, unknown>>((from, to) => {
+      let query = supabase
+        .from("course_offerings")
+        .select(
+          "id, semester, section_label, section_kind, is_cross_school, faculty_user_id, created_at, courses!inner(id, code, title, school_code, credits, course_type), faculty:users!faculty_user_id(id, email, full_name)"
+        )
+        .order("semester", { ascending: false })
+        .order("id");
+      if (schoolFilter) query = query.ilike("courses.school_code", schoolFilter);
+      return query.range(from, to);
+    });
+    offerings = raw as unknown as typeof offerings;
+  } catch {
+    return jsonError("Could not load offerings.", 500);
+  }
+
+  const offeringIds = offerings.map((o) => o.id);
+  const enrolmentCount = new Map<string, number>();
+  const publishedCount = new Map<string, number>();
+
+  try {
+    for (let i = 0; i < offeringIds.length; i += ID_CHUNK) {
+      const slice = offeringIds.slice(i, i + ID_CHUNK);
+      const [enrolments, assessments] = await Promise.all([
+        fetchAllRows<{ id: string; offering_id: string }>((from, to) =>
+          supabase.from("enrollments").select("id, offering_id").in("offering_id", slice).order("id").range(from, to)
+        ),
+        fetchAllRows<{ id: string; offering_id: string; status: string }>((from, to) =>
+          supabase.from("assessments").select("id, offering_id, status").in("offering_id", slice).order("id").range(from, to)
+        ),
+      ]);
+      for (const row of enrolments) {
+        enrolmentCount.set(row.offering_id, (enrolmentCount.get(row.offering_id) ?? 0) + 1);
+      }
+      for (const row of assessments) {
+        if (row.status === "published") publishedCount.set(row.offering_id, (publishedCount.get(row.offering_id) ?? 0) + 1);
+      }
+    }
   } catch {
     return jsonError("Could not count students and assessments for these offerings.", 500);
   }
 
-  const enrolmentCount = new Map<string, number>();
-  for (const row of enrolments) {
-    enrolmentCount.set(row.offering_id, (enrolmentCount.get(row.offering_id) ?? 0) + 1);
-  }
-  const publishedCount = new Map<string, number>();
-  for (const row of assessments) {
-    if (row.status === "published") publishedCount.set(row.offering_id, (publishedCount.get(row.offering_id) ?? 0) + 1);
-  }
-
-  return NextResponse.json({
-    offerings: (offerings ?? []).map((row) => {
-      const r = row as unknown as {
-        id: string;
-        semester: string;
-        section_label: string;
-        section_kind: string;
-        is_cross_school: boolean;
-        faculty_user_id: string | null;
-        courses: { id: string; code: string; title: string; school_code: string; credits: number; course_type: string };
-        faculty: { id: string; email: string; full_name: string } | null;
-      };
-      return {
+  return NextResponse.json(
+    {
+      offerings: offerings.map((r) => ({
         id: r.id,
         semester: r.semester,
         sectionLabel: r.section_label,
@@ -89,9 +96,10 @@ export async function GET(req: NextRequest) {
         faculty: r.faculty,
         studentCount: enrolmentCount.get(r.id) ?? 0,
         publishedAssessments: publishedCount.get(r.id) ?? 0,
-      };
-    }),
-  }, { headers: { "Cache-Control": "no-store, private" } });
+      })),
+    },
+    { headers: { "Cache-Control": "no-store, private" } }
+  );
 }
 
 /** POST /api/admin/offerings — create an offering and its owning instructor. */
@@ -108,13 +116,17 @@ export async function POST(req: NextRequest) {
   let facultyUserId: string | null = null;
   if (parsed.data.facultyEmail) {
     const email = parsed.data.facultyEmail.toLowerCase();
-    const { data: facultyUser } = await supabase
+    const { data: facultyUser, error: userErr } = await supabase
       .from("users")
       .select("id, role, is_active")
       .eq("email", email)
       .maybeSingle();
+    if (userErr) return jsonError("Could not look up faculty account.", 500);
     if (!facultyUser) {
       return jsonError(`No account exists for ${email} yet. They must sign up first.`);
+    }
+    if (!facultyUser.is_active) {
+      return jsonError(`${email} is deactivated and cannot own an offering.`);
     }
     if (!["faculty", "admin", "dean"].includes(facultyUser.role as string)) {
       return jsonError(`${email} is not a faculty account.`);
@@ -141,18 +153,21 @@ export async function POST(req: NextRequest) {
   }
 
   if (facultyUserId) {
-    // The owner is recorded here and in course_offerings.faculty_user_id. This
-    // insert used to have its error thrown away, leaving an offering whose staff
-    // list showed no instructor while the instructor could still teach it. An
-    // offering with no owner row is the defect, so roll the offering back.
     const { error: staffErr } = await supabase
       .from("offering_faculty")
       .insert({ offering_id: data.id, user_id: facultyUserId, role_in_offering: "owner" });
     if (staffErr) {
-      await supabase.from("course_offerings").delete().eq("id", data.id);
+      const { error: rollbackErr } = await supabase.from("course_offerings").delete().eq("id", data.id);
+      if (rollbackErr) console.error("Failed to rollback offering", data.id, rollbackErr.message);
       return jsonError("Could not attach the instructor, so the offering was not created. Try again.", 500);
     }
   }
+
+  await logSecurityEvent(guard.id, "OFFERING_CREATED", data.id, getClientIp(req), {
+    semester: parsed.data.semester,
+    sectionLabel: parsed.data.sectionLabel,
+    facultyUserId,
+  });
 
   return NextResponse.json({ ok: true, offeringId: data.id }, { status: 201 });
 }

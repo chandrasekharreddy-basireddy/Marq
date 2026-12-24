@@ -45,11 +45,15 @@ export async function POST(req: NextRequest) {
 
   const email = domainCheck.normalizedEmail;
   const supabase = getSupabaseAdmin();
-  const { data: user } = await supabase
+  const { data: user, error: userErr } = await supabase
     .from("users")
     .select("id, email, full_name, role, school_code, password_hash, email_verified, is_active, failed_login_attempts, locked_until")
     .eq("email", email)
     .maybeSingle();
+
+  if (userErr) {
+    return NextResponse.json({ error: "Sign-in is temporarily unavailable. Please try again." }, { status: 500 });
+  }
 
   if (user?.locked_until && new Date(user.locked_until).getTime() > Date.now()) {
     return NextResponse.json(
@@ -71,7 +75,8 @@ export async function POST(req: NextRequest) {
       await supabase
         .from("users")
         .update({ failed_login_attempts: nextFails, locked_until: lockedUntil })
-        .eq("id", user.id);
+        .eq("id", user.id)
+        .eq("failed_login_attempts", user.failed_login_attempts ?? 0);
       await logSecurityEvent(user.id, "AUTH_LOGIN_FAILED", email, ip, { attempts: nextFails });
     }
     return NextResponse.json({ error: "Invalid email or password." }, { status: 401 });
@@ -97,16 +102,19 @@ export async function POST(req: NextRequest) {
     })
     .eq("id", user.id);
 
-  const res = NextResponse.json({
-    ok: true,
-    user: {
-      id: user.id,
-      email: user.email,
-      fullName: user.full_name,
-      role: user.role,
-      schoolCode: user.school_code,
+  const res = NextResponse.json(
+    {
+      ok: true,
+      user: {
+        id: user.id,
+        email: user.email,
+        fullName: user.full_name,
+        role: user.role,
+        schoolCode: user.school_code,
+      },
     },
-  });
+    { headers: { "Cache-Control": "no-store, private" } }
+  );
   await createSessionCookie(res, user.id, req);
   await logSecurityEvent(user.id, "AUTH_LOGIN_SUCCESS", email, ip);
   return res;

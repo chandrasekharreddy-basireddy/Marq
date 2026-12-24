@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { getSupabaseAdmin } from "@/lib/db/supabase";
 import { requireRoles, jsonError } from "@/lib/auth/guard";
+import { getClientIp, logSecurityEvent } from "@/lib/auth/session";
 import { fetchAllRows } from "@/lib/db/paged";
 
 const courseSchema = z.object({
@@ -60,11 +61,12 @@ export async function POST(req: NextRequest) {
   }
 
   const supabase = getSupabaseAdmin();
-  const { data: school } = await supabase
+  const { data: school, error: schoolErr } = await supabase
     .from("schools")
     .select("code")
-    .eq("code", parsed.data.schoolCode)
+    .ilike("code", parsed.data.schoolCode)
     .maybeSingle();
+  if (schoolErr) return jsonError("Could not verify school code.", 500);
   if (!school) return jsonError(`Unknown school code '${parsed.data.schoolCode}'.`);
 
   const { data, error } = await supabase
@@ -72,7 +74,7 @@ export async function POST(req: NextRequest) {
     .insert({
       code: parsed.data.code,
       title: parsed.data.title,
-      school_code: parsed.data.schoolCode,
+      school_code: school.code,
       credits: parsed.data.credits,
       course_type: parsed.data.courseType,
     })
@@ -83,6 +85,10 @@ export async function POST(req: NextRequest) {
     if (error.code === "23505") return jsonError(`Course ${parsed.data.code} already exists.`, 409);
     return jsonError("Could not create the course.", 500);
   }
+
+  await logSecurityEvent(guard.id, "COURSE_CREATED", parsed.data.code, getClientIp(req), {
+    schoolCode: school.code,
+  });
 
   return NextResponse.json({ ok: true, course: data }, { status: 201 });
 }

@@ -8,36 +8,40 @@
    opacity modifiers (bg-ink/10) keep working: rgb(var(--ink) / 0.1).
    ========================================================================== */
 :root {
-  /* surfaces */
-  --canvas: 245 247 250;
+  /* surfaces — layered warm-cool institutional paper */
+  --canvas: 244 246 250;
   --surface: 255 255 255;
-  --paper: 245 247 250;
+  --paper: 248 249 252;
   --cream: 234 241 250;
   /* text */
-  --ink: 23 34 53;
+  --ink: 19 30 48;
   --ink-muted: 71 85 105;
   /* structure */
-  --line: 223 229 237;
+  --line: 221 227 236;
   /* brand */
   --navy: 16 39 71;
   --navy-deep: 10 25 48;
   --navy-mid: 25 59 100;
-  --academic: 40 101 181;
+  --academic: 36 96 176;
   --academic-soft: 234 241 250;
   /* semantic */
-  --crimson: 198 40 40;
+  --crimson: 190 36 36;
   --gold: 146 96 10;
-  --sage: 21 115 71;
-  --success: 21 115 71;
+  --sage: 19 112 68;
+  --success: 19 112 68;
   --warning: 146 96 10;
-  --danger: 198 40 40;
+  --danger: 190 36 36;
+
+  /* elevation */
+  --shadow-card: 0 1px 2px rgb(10 25 48 / 0.04), 0 4px 12px -6px rgb(10 25 48 / 0.06);
+  --shadow-card-hover: 0 2px 6px rgb(10 25 48 / 0.06), 0 12px 24px -12px rgb(10 25 48 / 0.12);
 
   /* auth surface */
   --auth-photo-1: 201 208 202;
   --auth-photo-2: 143 156 153;
   --auth-photo-3: 84 99 109;
   --auth-photo-4: 47 61 75;
-  --ring: 23 34 53;
+  --ring: 36 96 176;
 
   /* auth typography — loaded from Fontshare in the root layout */
   --font-ui: "Satoshi", "Inter", system-ui, sans-serif;
@@ -45,30 +49,33 @@
 }
 
 .dark {
-  --canvas: 10 12 16;
-  --surface: 18 21 27;
-  --paper: 14 17 22;
-  --cream: 20 26 34;
-  --ink: 233 236 241;
-  --ink-muted: 154 162 174;
-  --line: 39 45 54;
-  --navy: 22 31 46;
+  --canvas: 10 13 18;
+  --surface: 17 22 30;
+  --paper: 13 17 24;
+  --cream: 23 30 41;
+  --ink: 235 239 245;
+  --ink-muted: 154 166 184;
+  --line: 38 47 60;
+  --navy: 22 33 50;
   --navy-deep: 8 11 16;
-  --navy-mid: 28 42 62;
-  --academic: 96 152 231;
-  --academic-soft: 20 32 48;
-  --crimson: 235 106 96;
-  --gold: 217 167 92;
-  --sage: 99 179 132;
-  --success: 99 179 132;
-  --warning: 217 167 92;
-  --danger: 235 106 96;
+  --navy-mid: 28 43 66;
+  --academic: 96 156 235;
+  --academic-soft: 20 33 51;
+  --crimson: 238 112 102;
+  --gold: 222 174 96;
+  --sage: 99 186 138;
+  --success: 99 186 138;
+  --warning: 222 174 96;
+  --danger: 238 112 102;
+
+  --shadow-card: 0 1px 2px rgb(0 0 0 / 0.35), 0 8px 20px -12px rgb(0 0 0 / 0.55);
+  --shadow-card-hover: 0 2px 8px rgb(0 0 0 / 0.4), 0 16px 28px -14px rgb(0 0 0 / 0.65);
 
   --auth-photo-1: 43 50 57;
   --auth-photo-2: 61 71 79;
   --auth-photo-3: 32 38 44;
   --auth-photo-4: 13 16 20;
-  --ring: 233 236 241;
+  --ring: 96 156 235;
 }
 
 @layer base {
@@ -76,12 +83,12 @@
     background-color: rgb(var(--canvas));
     color: rgb(var(--ink));
     -webkit-font-smoothing: antialiased;
+    scroll-behavior: smooth;
   }
   body {
     background-color: rgb(var(--canvas));
     color: rgb(var(--ink));
   }
-  /* Inputs keep a readable caret and selection in both modes. */
   input,
   textarea,
   select {
@@ -89,10 +96,10 @@
   }
   input::placeholder,
   textarea::placeholder {
-    color: rgb(var(--ink-muted) / 0.75);
+    color: rgb(var(--ink-muted) / 0.72);
   }
   :focus-visible {
-    outline: 2px solid rgb(var(--ring) / 0.55);
+    outline: 2px solid rgb(var(--ring) / 0.7);
     outline-offset: 2px;
   }
 }
@@ -100,7 +107,55 @@
 .editorial-card {
   background: rgb(var(--surface));
   border: 1px solid rgb(var(--line));
-  border-radius: 0.625rem;
+  border-radius: 0.75rem;
+  box-shadow: var(--shadow-card);
+  transition: border-color 0.16s ease, box-shadow 0.18s ease, transform 0.16s ease;
+}
+
+.editorial-card-interactive:hover {
+  border-color: rgb(var(--ink) / 0.25);
+  box-shadow: var(--shadow-card-hover);
+  transform: translateY(-1px);
+}
+
+.marq-masthead {
+  background: linear-gradient(135deg, rgb(var(--navy-deep)) 0%, rgb(var(--navy)) 58%, rgb(var(--navy-mid)) 100%);
+  box-shadow: 0 10px 28px -16px rgb(10 25 48 / 0.55);
+}
+
+.marq-tab {
+  position: relative;
+  padding: 0.625rem 0.95rem;
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: rgb(var(--ink-muted));
+  white-space: nowrap;
+  border-radius: 0.5rem 0.5rem 0 0;
+  transition: color 0.15s ease, background-color 0.15s ease;
+}
+.marq-tab:hover {
+  color: rgb(var(--ink));
+  background: rgb(var(--ink) / 0.04);
+}
+.marq-tab[aria-selected="true"] {
+  color: rgb(var(--ink));
+}
+.marq-tab[aria-selected="true"]::after {
+  content: "";
+  position: absolute;
+  inset: auto 0.25rem -1px;
+  border-block-end: 2.5px solid rgb(var(--academic));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  .editorial-card,
+  .editorial-card-interactive:hover {
+    transition: none;
+    transform: none;
+  }
 }
 
 .tabular-nums {
@@ -617,21 +672,23 @@
 }
 
 /* theme toggle */
-.theme-toggle {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 34px;
-  height: 34px;
-  border-radius: 8px;
-  border: 1px solid rgb(var(--line));
-  background: rgb(var(--surface));
-  color: rgb(var(--ink-muted));
-  transition: color 0.15s ease, border-color 0.15s ease;
-}
-.theme-toggle:hover {
-  color: rgb(var(--ink));
-  border-color: rgb(var(--ink) / 0.35);
+@layer components {
+  .theme-toggle {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 34px;
+    height: 34px;
+    border-radius: 8px;
+    border: 1px solid rgb(var(--line));
+    background: rgb(var(--surface));
+    color: rgb(var(--ink-muted));
+    transition: color 0.15s ease, border-color 0.15s ease, background-color 0.15s ease;
+  }
+  .theme-toggle:hover {
+    color: rgb(var(--ink));
+    border-color: rgb(var(--ink) / 0.35);
+  }
 }
 
 /* ---------- responsive: phone ---------- */

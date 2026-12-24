@@ -54,18 +54,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Mark record not found." }, { status: 404 });
   }
 
-  const assess = markRow.assessments as unknown as {
-    max_marks: number;
-    status?: string;
-    workflow_state?: string;
-    submission_deadline?: string | null;
-    course_offerings: {
-      id: string;
-      faculty_user_id: string | null;
-      semester: string;
-      courses: { school_code: string };
-    };
-  };
+  const assess = markRow.assessments;
 
   if (assess.submission_deadline && new Date(assess.submission_deadline).getTime() < Date.now()) {
     return NextResponse.json(

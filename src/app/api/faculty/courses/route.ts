@@ -67,7 +67,7 @@ async function fetchOfferingsByIds(
   const rows: RawOffering[] = [];
   for (let i = 0; i < ids.length; i += ID_CHUNK) {
     const slice = ids.slice(i, i + ID_CHUNK);
-    const batch = await fetchAllRows<Record<string, unknown>>((from, to) =>
+    const batch = await fetchAllRows((from, to) =>
       supabase
         .from("course_offerings")
         .select(OFFERING_SELECT)
@@ -75,7 +75,7 @@ async function fetchOfferingsByIds(
         .order("id")
         .range(from, to)
     );
-    rows.push(...(batch as unknown as RawOffering[]));
+    rows.push(...batch);
   }
   return rows;
 }
@@ -142,10 +142,9 @@ export async function GET() {
         }
         rows = await fetchOfferingsByIds(supabase, schoolIds);
       } else {
-        const raw = await fetchAllRows<Record<string, unknown>>((from, to) =>
+        rows = await fetchAllRows((from, to) =>
           supabase.from("course_offerings").select(OFFERING_SELECT).order("id").range(from, to)
         );
-        rows = raw as unknown as RawOffering[];
       }
     } catch {
       return NextResponse.json({ error: "Could not load course offerings." }, { status: 500 });

@@ -7,6 +7,8 @@ import { isAttendanceWorkbook, parseAttendanceBuffer } from "@/lib/parser/attend
 import { resolveOfferingAccess } from "@/lib/auth/offeringAccess";
 import { parseAttendanceNumbers, DEFAULT_ATTENDANCE_THRESHOLD } from "@/lib/academics/attendance";
 import type { Role } from "@/lib/auth/permissions";
+import type { TablesInsert } from "@/lib/db/database.types";
+import { reportServerError } from "@/lib/observability/sentry";
 
 const MAX_FILE_BYTES = 5 * 1024 * 1024;
 const ALLOWED_EXTENSIONS = new Set([".xlsx", ".xls", ".csv"]);
@@ -52,7 +54,7 @@ async function getEnrolledStudentMaps(
   offeringId: string
 ) {
   // Scope strictly to enrolled students for this offering and page past PostgREST's 1000-row cap.
-  const raw = await fetchAllRows<Record<string, unknown>>((from, to) =>
+  const enrolledRows = await fetchAllRows((from, to) =>
     supabase
       .from("enrollments")
       .select("id, students!inner(id, prn, provisional_no, application_no, email)")
@@ -60,16 +62,6 @@ async function getEnrolledStudentMaps(
       .order("id")
       .range(from, to)
   );
-  const enrolledRows = raw as unknown as Array<{
-    id: string;
-    students: {
-      id: string;
-      prn: string | null;
-      provisional_no: string | null;
-      application_no: string | null;
-      email: string | null;
-    };
-  }>;
 
   const byPrn = new Map<string, string>();
   const byProv = new Map<string, string>();
@@ -163,19 +155,20 @@ export async function POST(req: NextRequest) {
       id: offering.id,
       faculty_user_id: offering.faculty_user_id,
       semester: offering.semester,
-      school_code: (offering.courses as unknown as { school_code?: string } | null)?.school_code ?? null,
+      school_code: offering.courses.school_code,
     });
     if (denied) return denied;
 
     let maps;
     try {
       maps = await getEnrolledStudentMaps(supabase, offeringId);
-    } catch {
+    } catch (err) {
+      reportServerError(err, { area: "upload", operation: "attendance_roster_load", offeringId });
       return NextResponse.json({ error: "Could not load enrolled roster." }, { status: 500 });
     }
     const { byPrn, byProv, byApp, byEmail } = maps;
     const seen = new Set<string>();
-    const payloads: Array<Record<string, unknown>> = [];
+    const payloads: Array<TablesInsert<"attendance_snapshots">> = [];
     for (const row of attParsed.rows) {
       const sid =
         (row.prn && byPrn.get(row.prn.toUpperCase())) ||
@@ -190,7 +183,7 @@ export async function POST(req: NextRequest) {
         offering_id: offeringId,
         student_id: sid,
         source_filename: file.name.slice(0, 180),
-        columns_json: row.values,
+        columns_json: row.values as unknown as TablesInsert<"attendance_snapshots">["columns_json"],
         classes_held: numbers.classesHeld,
         classes_attended: numbers.classesAttended,
         attendance_pct: numbers.pct,
@@ -207,6 +200,7 @@ export async function POST(req: NextRequest) {
         .from("attendance_snapshots")
         .upsert(slice, { onConflict: "offering_id,student_id" });
       if (upErr) {
+        reportServerError(upErr, { area: "upload", operation: "attendance_snapshot_upsert", offeringId });
         return NextResponse.json({ error: "Could not save attendance snapshots." }, { status: 500 });
       }
       matchedRows += slice.length;
@@ -259,7 +253,7 @@ export async function POST(req: NextRequest) {
     id: offering.id,
     faculty_user_id: offering.faculty_user_id,
     semester: offering.semester,
-    school_code: (offering.courses as unknown as { school_code?: string } | null)?.school_code ?? null,
+    school_code: offering.courses.school_code,
   });
   if (denied) return denied;
 
@@ -379,7 +373,16 @@ export async function POST(req: NextRequest) {
 
   if (commitErr) {
     commitFailed = true;
-    console.error("commit_marksheet failed", offeringId, commitErr.message);
+    reportServerError(commitErr, {
+      area: "upload",
+      operation: "commit_marksheet",
+      offeringId,
+      extra: {
+        rowCount: rowPayload.length,
+        assessmentCount: assessmentPayload.length,
+        archetype: parsed.archetype,
+      },
+    });
   } else {
     const result = commitData as {
       marks?: number;
@@ -397,7 +400,7 @@ export async function POST(req: NextRequest) {
     unmatchedRows = Math.max(0, parsed.rows.length - matchedRows);
   }
 
-  await supabase.from("upload_audit_logs").insert({
+  const { error: auditErr } = await supabase.from("upload_audit_logs").insert({
     offering_id: offeringId,
     uploaded_by: user.id,
     filename: file.name.slice(0, 180),
@@ -408,6 +411,13 @@ export async function POST(req: NextRequest) {
     updated_cells: updatedCells,
     warnings_json: parsed.warnings,
   });
+  if (auditErr) {
+    reportServerError(auditErr, {
+      area: "upload",
+      operation: "upload_audit_logs_insert",
+      offeringId,
+    });
+  }
 
   await logSecurityEvent(user.id, "SHEET_UPLOADED", offeringId, getClientIp(req), {
     filename: file.name.slice(0, 120),

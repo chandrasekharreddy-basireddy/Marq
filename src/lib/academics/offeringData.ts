@@ -35,28 +35,20 @@ export async function loadOffering(supabase: Supabase, offeringId: string): Prom
 
   if (error) throw new Error("Could not load offering.");
   if (!data) return null;
-  const row = data as unknown as {
-    id: string;
-    semester: string;
-    section_label: string;
-    section_kind: string;
-    faculty_user_id: string | null;
-    courses: { id: string; code: string; title: string; school_code: string; credits: number; course_type: CourseType };
-  };
 
   return {
-    id: row.id,
-    semester: row.semester,
-    sectionLabel: row.section_label,
-    sectionKind: row.section_kind,
-    facultyUserId: row.faculty_user_id,
+    id: data.id,
+    semester: data.semester,
+    sectionLabel: data.section_label,
+    sectionKind: data.section_kind,
+    facultyUserId: data.faculty_user_id,
     course: {
-      id: row.courses.id,
-      code: row.courses.code,
-      title: row.courses.title,
-      schoolCode: row.courses.school_code,
-      credits: Number(row.courses.credits),
-      courseType: row.courses.course_type,
+      id: data.courses.id,
+      code: data.courses.code,
+      title: data.courses.title,
+      schoolCode: data.courses.school_code,
+      credits: Number(data.courses.credits),
+      courseType: data.courses.course_type as CourseType,
     },
   };
 }
@@ -72,7 +64,7 @@ export interface RosterStudent {
 }
 
 export async function loadRoster(supabase: Supabase, offeringId: string): Promise<RosterStudent[]> {
-  const raw = await fetchAllRows<Record<string, unknown>>((from, to) =>
+  const rows = await fetchAllRows((from, to) =>
     supabase
       .from("enrollments")
       .select(
@@ -82,19 +74,6 @@ export async function loadRoster(supabase: Supabase, offeringId: string): Promis
       .order("id")
       .range(from, to)
   );
-  const rows = raw as unknown as Array<{
-    id: string;
-    students: {
-      id: string;
-      prn: string | null;
-      provisional_no: string | null;
-      application_no: string | null;
-      email: string | null;
-      full_name: string;
-      theory_section: string | null;
-      lab_section: string | null;
-    };
-  }>;
 
   return rows
     .map((row) => {
@@ -151,35 +130,24 @@ export async function loadAssessments(supabase: Supabase, offeringId: string): P
   if (error) throw new Error("Could not load assessments.");
 
   return (data ?? []).map((row) => {
-    // weight_pct is NUMERIC, so PostgREST may hand it back as a string.
-    const group = (row as unknown as {
-      assessment_groups?: { name?: string; weight_pct?: number | string | null; best_of_n?: number | null } | null;
-    }).assessment_groups;
+    const group = row.assessment_groups;
     const groupWeight = group?.weight_pct === null || group?.weight_pct === undefined ? null : Number(group.weight_pct);
     return {
-      id: row.id as string,
-      title: row.title as string,
+      id: row.id,
+      title: row.title,
       maxMarks: Number(row.max_marks),
       weightagePct: Number(row.weightage_pct),
       status: row.status as "draft" | "published",
-      workflowState: ((row.workflow_state as string) ?? "draft") as OfferingAssessment["workflowState"],
-      submissionDeadline: (row.submission_deadline as string) ?? null,
-      publishedAt: (row.published_at as string) ?? null,
-      recheckClosesAt: (row.recheck_closes_at as string) ?? null,
-      groupId: ((row.group_id as string | null) ?? null),
+      workflowState: (row.workflow_state ?? "draft") as OfferingAssessment["workflowState"],
+      submissionDeadline: row.submission_deadline ?? null,
+      publishedAt: row.published_at ?? null,
+      recheckClosesAt: row.recheck_closes_at ?? null,
+      groupId: row.group_id ?? null,
       groupName: group?.name ?? null,
       groupWeightPct: groupWeight !== null && Number.isFinite(groupWeight) ? groupWeight : null,
       groupBestOf: group?.best_of_n ?? null,
     };
   });
-}
-
-interface MarkRow {
-  id: string;
-  assessment_id: string;
-  student_id: string;
-  score: number | null;
-  attendance_status: ResultMark["attendanceStatus"];
 }
 
 /**
@@ -201,7 +169,7 @@ export async function loadMarks(
   const CHUNK = 100;
   for (let i = 0; i < assessmentIds.length; i += CHUNK) {
     const slice = assessmentIds.slice(i, i + CHUNK);
-    const rows = await fetchAllRows<MarkRow>((from, to) =>
+    const rows = await fetchAllRows((from, to) =>
       supabase
         .from("marks")
         .select("id, assessment_id, student_id, score, attendance_status")
@@ -215,7 +183,7 @@ export async function loadMarks(
         assessmentId: row.assessment_id,
         studentId: row.student_id,
         score: row.score === null ? null : Number(row.score),
-        attendanceStatus: row.attendance_status,
+        attendanceStatus: row.attendance_status as ResultMark["attendanceStatus"],
       });
     }
   }

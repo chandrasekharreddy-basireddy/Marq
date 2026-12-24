@@ -62,7 +62,7 @@ export async function loadStudentCourses(
   supabase: Supabase,
   studentId: string
 ): Promise<ResultCourse[]> {
-  const data = await fetchAllRows<Record<string, unknown>>((from, to) =>
+  const data = await fetchAllRows((from, to) =>
     supabase
       .from("marks")
       .select(
@@ -74,32 +74,14 @@ export async function loadStudentCourses(
   );
 
   const byOffering = new Map<string, ResultCourse>();
-  for (const raw of data) {
-    const row = raw as unknown as {
-      score: number | null;
-      attendance_status: ResultMark["attendanceStatus"];
-      assessments: {
-        id: string;
-        title: string;
-        status: string;
-        group_id?: string | null;
-        assessment_groups?: { name?: string; weight_pct?: number; best_of_n?: number | null } | null;
-        max_marks: number;
-        weightage_pct: number;
-        course_offerings: {
-          id: string;
-          semester: string;
-          section_label: string;
-          courses: { code: string; title: string; credits: number; course_type: CourseType; school_code: string };
-        };
-      };
-    };
-
+  for (const row of data) {
     const offering = row.assessments.course_offerings;
     const course = offering.courses;
     const existing = byOffering.get(offering.id);
     const published = row.assessments.status === "published";
-    const status: ResultMark["attendanceStatus"] = published ? row.attendance_status : "pending";
+    const status: ResultMark["attendanceStatus"] = published
+      ? (row.attendance_status as ResultMark["attendanceStatus"])
+      : "pending";
     const mark: ResultMark = {
       assessmentId: row.assessments.id,
       assessmentTitle: published ? row.assessments.title : "Upcoming assessment",
@@ -124,7 +106,7 @@ export async function loadStudentCourses(
       courseCode: course.code,
       courseTitle: course.title,
       credits: Number(course.credits),
-      courseType: course.course_type,
+      courseType: course.course_type as CourseType,
       schoolCode: course.school_code,
       semester: offering.semester,
       sectionLabel: offering.section_label,
@@ -140,10 +122,8 @@ export async function loadStudentCourses(
    */
   const offeringIds = Array.from(byOffering.keys());
   if (offeringIds.length > 0) {
-    const planRows: Array<Record<string, unknown>> = [];
-    for (let i = 0; i < offeringIds.length; i += 100) {
-      const slice = offeringIds.slice(i, i + 100);
-      const batch = await fetchAllRows<Record<string, unknown>>((from, to) =>
+    const fetchPlanSlice = (slice: string[]) =>
+      fetchAllRows((from, to) =>
         supabase
           .from("assessments")
           .select("id, title, status, max_marks, weightage_pct, offering_id, group_id, assessment_groups(name, weight_pct, best_of_n)")
@@ -151,21 +131,13 @@ export async function loadStudentCourses(
           .order("id")
           .range(from, to)
       );
-      planRows.push(...batch);
+    const planRows: Awaited<ReturnType<typeof fetchPlanSlice>> = [];
+    for (let i = 0; i < offeringIds.length; i += 100) {
+      planRows.push(...(await fetchPlanSlice(offeringIds.slice(i, i + 100))));
     }
 
     const planByOffering = new Map<string, ResultMark[]>();
-    for (const raw of planRows) {
-      const row = raw as unknown as {
-        id: string;
-        title: string;
-        status: string;
-        max_marks: number;
-        weightage_pct: number;
-        offering_id: string;
-        group_id?: string | null;
-        assessment_groups?: { name?: string; weight_pct?: number | string | null; best_of_n?: number | null } | null;
-      };
+    for (const row of planRows) {
       const groupWeight = row.assessment_groups?.weight_pct;
       const planMark: ResultMark = {
         assessmentId: row.id,

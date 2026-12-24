@@ -28,22 +28,7 @@ export async function GET(req: NextRequest) {
 
   if (error) return jsonError("Could not load attendance.", 500);
 
-  const courses = (data ?? []).map((raw) => {
-    const row = raw as unknown as {
-      classes_held: number | null;
-      classes_attended: number | null;
-      attendance_pct: number | null;
-      threshold_pct: number | null;
-      source_filename: string;
-      updated_at: string;
-      course_offerings: {
-        id: string;
-        semester: string;
-        section_label: string;
-        courses: { code: string; title: string };
-      };
-    };
-
+  const courses = (data ?? []).map((row) => {
     const threshold = Number(row.threshold_pct ?? DEFAULT_ATTENDANCE_THRESHOLD);
     const shortage = computeShortage(
       row.classes_held,

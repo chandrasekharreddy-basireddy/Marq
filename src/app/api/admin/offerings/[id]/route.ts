@@ -3,6 +3,7 @@ import { z } from "zod";
 import { getSupabaseAdmin } from "@/lib/db/supabase";
 import { requireRoles, jsonError } from "@/lib/auth/guard";
 import { getClientIp, logSecurityEvent } from "@/lib/auth/session";
+import type { TablesUpdate } from "@/lib/db/database.types";
 import { ownerToDetach } from "@/lib/auth/offeringStaff";
 
 const uuidSchema = z.string().uuid();
@@ -28,7 +29,7 @@ export async function PATCH(req: NextRequest, ctx: Ctx) {
   if (!parsed.success) return jsonError(parsed.error.issues[0]?.message || "Invalid update.");
 
   const supabase = getSupabaseAdmin();
-  const update: Record<string, unknown> = {};
+  const update: TablesUpdate<"course_offerings"> = {};
   if (parsed.data.sectionLabel) update.section_label = parsed.data.sectionLabel;
   if (parsed.data.sectionKind) update.section_kind = parsed.data.sectionKind;
   if (parsed.data.isCrossSchool !== undefined) update.is_cross_school = parsed.data.isCrossSchool;

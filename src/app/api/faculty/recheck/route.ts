@@ -56,21 +56,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Recheck ticket not found." }, { status: 404 });
   }
 
-  const markObj = ticket.marks as unknown as {
-    id: string;
-    score: number | null;
-    assessments: {
-      id: string;
-      title: string;
-      max_marks: number;
-      course_offerings: {
-        id: string;
-        faculty_user_id: string | null;
-        semester: string;
-        courses: { code: string; title: string; school_code: string };
-      };
-    };
-  };
+  const markObj = ticket.marks;
 
   const offeringRef = markObj.assessments.course_offerings;
   const access = await resolveOfferingAccess(
@@ -87,7 +73,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "You are not assigned to this offering." }, { status: 403 });
   }
 
-  const currentStatus = (ticket as { status: string }).status;
+  const currentStatus = ticket.status;
   const plan = planRecheckResolution({
     currentStatus,
     nextStatus: parsed.data.status,

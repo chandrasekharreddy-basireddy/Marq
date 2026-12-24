@@ -73,20 +73,16 @@ export async function offeringIdsForSchool(schoolCode: string): Promise<string[]
   const target = schoolCode.trim().toUpperCase();
   if (!target) return [];
   const supabase = getSupabaseAdmin();
-  const raw = await fetchAllRows<Record<string, unknown>>((from, to) =>
+  const rows = await fetchAllRows((from, to) =>
     supabase
       .from("course_offerings")
       .select("id, courses!inner(school_code)")
       .order("id")
       .range(from, to)
   );
-  const rows = raw as unknown as Array<{
-    id: string;
-    courses?: { school_code?: string | null } | null;
-  }>;
   const ids: string[] = [];
   for (const row of rows) {
-    const code = String(row.courses?.school_code ?? "").trim().toUpperCase();
+    const code = String(row.courses.school_code ?? "").trim().toUpperCase();
     // School codes are stored in mixed case ('SoAI'), so compare case-folded —
     // the same rule resolveOfferingAccess uses for a Dean.
     if (code === target) ids.push(row.id);

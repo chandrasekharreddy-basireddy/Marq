@@ -64,8 +64,8 @@ export async function POST(req: NextRequest, ctx: Ctx) {
   if (offErr) return jsonError("Could not load offering.", 500);
   if (!offering) return jsonError("Offering not found.", 404);
 
-  const course = (offering as unknown as { courses: { school_code: string; code: string } }).courses;
-  const semester = (offering as { semester: string }).semester;
+  const course = offering.courses;
+  const semester = offering.semester;
 
   const { data: semRow, error: semErr } = await supabase
     .from("semesters")

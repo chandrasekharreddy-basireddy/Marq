@@ -63,7 +63,6 @@ export default withSentryConfig(nextConfig, {
   org: process.env.SENTRY_ORG || "matrix-ta",
   project: process.env.SENTRY_PROJECT || "marq",
   silent: !process.env.CI,
-  tunnelRoute: "/monitoring",
   widenClientFileUpload: true,
   _experimental: {
     vercelCronsMonitoring: true,

@@ -8,6 +8,7 @@ Sentry.init({
   environment: process.env.VERCEL_ENV || process.env.NODE_ENV || "development",
   release: process.env.VERCEL_GIT_COMMIT_SHA || process.env.NEXT_PUBLIC_BUILD_STAMP,
   tracesSampleRate: process.env.NODE_ENV === "development" ? 1.0 : 0.2,
+  integrations: [Sentry.serveTunnelIntegration()],
   dataCollection: {
     userInfo: false,
     cookies: false,

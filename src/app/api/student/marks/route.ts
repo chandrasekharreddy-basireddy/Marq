@@ -90,21 +90,7 @@ export async function GET() {
    * raises a ticket. Percentages are computed here so the browser never has to
    * guess at a maximum.
    */
-  type GroupRow = { name: string; weight_pct: number; best_of_n: number | null };
-  const enriched = (markRows ?? []).map((raw) => {
-    const row = raw as unknown as {
-      id: string;
-      score: number | null;
-      attendance_status: string;
-      assessments: {
-        id: string;
-        title: string;
-        max_marks: number;
-        group_id: string | null;
-        assessment_groups: GroupRow | null;
-        course_offerings: { id: string };
-      };
-    };
+  const enriched = (markRows ?? []).map((row) => {
     const a = row.assessments;
     const group = a.assessment_groups ?? null;
     const max = Number(a.max_marks) || 0;
@@ -113,7 +99,7 @@ export async function GET() {
     const withheld = row.attendance_status === "withheld";
     const score = withheld || row.score === null ? null : Number(row.score);
     return {
-      ...raw,
+      ...row,
       score,
       markId: row.id,
       groupName: group?.name ?? null,
@@ -129,7 +115,7 @@ export async function GET() {
   // so the screen and the grade can never disagree about which mark counted.
   const groups = new Map<string, typeof enriched>();
   for (const m of enriched) {
-    const key = (m as unknown as { assessments: { group_id: string | null } }).assessments.group_id;
+    const key = m.assessments.group_id;
     if (!key) continue;
     const list = groups.get(key) ?? [];
     list.push(m);
@@ -147,7 +133,7 @@ export async function GET() {
       list[0].groupBestOf
     );
     for (const m of list) {
-      (m as unknown as { counted: boolean }).counted = counted.has(m.markId);
+      m.counted = counted.has(m.markId);
     }
   }
 
@@ -160,23 +146,8 @@ export async function GET() {
     .order("created_at", { ascending: false });
 
   // The UI works in camelCase; send it shaped rather than raw snake_case joins.
-  const mappedRechecks = (rechecks ?? []).map((raw) => {
-    const row = raw as unknown as {
-      id: string;
-      mark_id: string;
-      reason: string;
-      status: string;
-      faculty_response: string | null;
-      created_at: string;
-      marks?: {
-        id: string;
-        assessments?: {
-          title?: string;
-          course_offerings?: { courses?: { code?: string; title?: string } };
-        };
-      };
-    };
-    const assessment = row.marks?.assessments;
+  const mappedRechecks = (rechecks ?? []).map((row) => {
+    const assessment = row.marks.assessments;
     return {
       id: row.id,
       markId: row.mark_id,
@@ -184,9 +155,9 @@ export async function GET() {
       status: row.status,
       facultyResponse: row.faculty_response,
       createdAt: row.created_at,
-      courseCode: assessment?.course_offerings?.courses?.code ?? "",
-      courseTitle: assessment?.course_offerings?.courses?.title ?? "",
-      assessmentTitle: assessment?.title ?? "",
+      courseCode: assessment.course_offerings.courses.code,
+      courseTitle: assessment.course_offerings.courses.title,
+      assessmentTitle: assessment.title,
     };
   });
 

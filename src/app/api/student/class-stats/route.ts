@@ -29,14 +29,9 @@ export async function GET(req: NextRequest) {
 
   if (ownErr) return jsonError("Could not load class statistics.", 500);
 
-  const own = ((ownMarks ?? []) as unknown as Array<{
-    assessment_id: string;
-    score: number | null;
-    attendance_status: string;
-    assessments: { id: string; max_marks: number };
-    // A withheld mark has no score the student may see; placing it against the
-    // cohort distribution would hand the raw score back as a percentile.
-  }>).filter((m) => m.attendance_status !== "withheld");
+  // A withheld mark has no score the student may see; placing it against the
+  // cohort distribution would hand the raw score back as a percentile.
+  const own = (ownMarks ?? []).filter((m) => m.attendance_status !== "withheld");
 
   if (own.length === 0)
     return NextResponse.json({ stats: {} }, { headers: { "Cache-Control": "no-store, private" } });

@@ -1,7 +1,7 @@
 import crypto from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { getSupabaseAdmin } from "@/lib/db/supabase";
-import { sendTransactionalEmail } from "@/lib/notify/email";
+import { sendTransactionalEmail, type TransactionalTemplate } from "@/lib/notify/email";
 import {
   CLAIM_STALE_MS,
   DRAIN_BATCH,
@@ -10,10 +10,16 @@ import {
   nextQueueStatus,
   staleClaimCutoff,
 } from "@/lib/notify/queue";
+import { reportServerError } from "@/lib/observability/sentry";
 
 export const maxDuration = 60;
 
 const SELECT_COLUMNS = "id, to_email, to_name, template_type, subject, html, text, attempts, status";
+const KNOWN_TEMPLATES = new Set<TransactionalTemplate>(["marks_published", "recheck_update"]);
+
+function asTemplate(value: string): TransactionalTemplate | null {
+  return KNOWN_TEMPLATES.has(value as TransactionalTemplate) ? (value as TransactionalTemplate) : null;
+}
 
 /**
  * Drains the email queue.
@@ -40,12 +46,15 @@ export async function GET(req: NextRequest) {
 
   // A claim that used up its attempts while a run was dying will never be sent:
   // park it as failed instead of leaving it in `sending` for good.
-  await supabase
+  const { error: parkErr } = await supabase
     .from("email_queue")
     .update({ status: "failed", last_error: "Interrupted run; attempts exhausted." })
     .eq("status", "sending")
     .gte("attempts", MAX_ATTEMPTS)
     .or(`claimed_at.is.null,claimed_at.lt.${cutoff}`);
+  if (parkErr) {
+    reportServerError(parkErr, { area: "cron", operation: "park_exhausted_claims" });
+  }
 
   // Rows a previous run claimed and never finished. They are invisible to the
   // `pending` query, so without this pass the mail is never sent and the
@@ -69,6 +78,11 @@ export async function GET(req: NextRequest) {
     .limit(Math.max(0, DRAIN_BATCH - (stranded?.length ?? 0)));
 
   if (strandedErr || pendingErr) {
+    reportServerError(strandedErr ?? pendingErr, {
+      area: "cron",
+      operation: "read_email_queue",
+      extra: { strandedFailed: Boolean(strandedErr), pendingFailed: Boolean(pendingErr) },
+    });
     return NextResponse.json({ error: "Could not read email queue." }, { status: 500 });
   }
 
@@ -108,10 +122,29 @@ export async function GET(req: NextRequest) {
     }
     if (row.status === "sending") reclaimed++;
 
+    const templateType = asTemplate(row.template_type);
+    if (!templateType) {
+      failed++;
+      reportServerError(new Error(`Unknown email_queue template_type: ${row.template_type}`), {
+        area: "cron",
+        operation: "invalid_template_type",
+        extra: { queueRowId: row.id },
+      });
+      await supabase
+        .from("email_queue")
+        .update({
+          status: "failed",
+          last_error: `Unknown template_type: ${row.template_type}`.slice(0, 300),
+          claimed_at: null,
+        })
+        .eq("id", row.id);
+      continue;
+    }
+
     const result = await sendTransactionalEmail({
       toEmail: row.to_email,
       recipientName: row.to_name ?? undefined,
-      templateType: row.template_type,
+      templateType,
       subject: row.subject,
       html: row.html,
       text: row.text,
@@ -138,10 +171,18 @@ export async function GET(req: NextRequest) {
       break;
     } else {
       failed++;
+      const status = nextQueueStatus(attempts);
+      if (status === "failed") {
+        reportServerError(new Error(result.error ?? "email delivery permanently failed"), {
+          area: "cron",
+          operation: "drain_email_permanent_failure",
+          extra: { queueRowId: row.id, attempts, templateType },
+        });
+      }
       await supabase
         .from("email_queue")
         .update({
-          status: nextQueueStatus(attempts),
+          status,
           last_error: (result.error ?? "send failed").slice(0, 300),
           claimed_at: null,
         })

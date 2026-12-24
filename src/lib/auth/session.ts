@@ -206,7 +206,7 @@ export async function logSecurityEvent(
       event_type: eventType,
       target_ref: targetRef,
       ip_address: ipAddress,
-      metadata,
+      metadata: metadata as NonNullable<import("@/lib/db/database.types").Json>,
     });
   } catch {
     // Audit logging should never crash primary auth response

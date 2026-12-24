@@ -112,9 +112,9 @@ export async function POST(req: NextRequest, ctx: Ctx) {
       user.id,
       user.role,
       {
-        id: offering.id as string,
-        faculty_user_id: offering.faculty_user_id as string | null,
-        school_code: (offering.courses as unknown as { school_code: string }).school_code,
+        id: offering.id,
+        faculty_user_id: offering.faculty_user_id,
+        school_code: offering.courses.school_code,
       },
       user.schoolCode
     );
@@ -330,9 +330,9 @@ export async function GET(req: NextRequest, ctx: Ctx) {
     user.id,
     user.role,
     {
-      id: offering.id as string,
-      faculty_user_id: offering.faculty_user_id as string | null,
-      school_code: (offering.courses as unknown as { school_code: string }).school_code,
+      id: offering.id,
+      faculty_user_id: offering.faculty_user_id,
+      school_code: offering.courses.school_code,
     },
     user.schoolCode
   );

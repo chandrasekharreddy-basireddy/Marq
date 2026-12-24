@@ -1,6 +1,7 @@
 import { createClient, SupabaseClient } from "@supabase/supabase-js";
+import type { Database } from "./database.types";
 
-let cachedAdminClient: SupabaseClient | null = null;
+let cachedAdminClient: SupabaseClient<Database> | null = null;
 
 export function isDemoMode(): boolean {
   // Hard-block Demo Mode in Vercel production deployments
@@ -16,14 +17,14 @@ export function isDemoMode(): boolean {
   return !process.env.SUPABASE_URL || !process.env.SUPABASE_SERVICE_ROLE_KEY;
 }
 
-export function getSupabaseAdmin(): SupabaseClient {
+export function getSupabaseAdmin(): SupabaseClient<Database> {
   if (cachedAdminClient) return cachedAdminClient;
   const url = process.env.SUPABASE_URL;
   const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
   if (!url || !serviceKey) {
     throw new Error("SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY must be configured on the server.");
   }
-  cachedAdminClient = createClient(url, serviceKey, {
+  cachedAdminClient = createClient<Database>(url, serviceKey, {
     auth: {
       persistSession: false,
       autoRefreshToken: false,

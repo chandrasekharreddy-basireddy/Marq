@@ -32,11 +32,11 @@ export async function GET(req: NextRequest, ctx: Ctx) {
   if (readErr) return jsonError("Could not read the offering.", 500);
   if (!offering) return jsonError("Offering not found.", 404);
 
-  const schoolCode = (offering.courses as unknown as { school_code: string } | null)?.school_code ?? null;
+  const schoolCode = offering.courses.school_code;
   const access = await resolveOfferingAccess(
     guard.id,
     guard.role,
-    { id: offering.id as string, faculty_user_id: offering.faculty_user_id as string | null, school_code: schoolCode },
+    { id: offering.id, faculty_user_id: offering.faculty_user_id, school_code: schoolCode },
     guard.schoolCode
   );
   if (!access.allowed) return jsonError("You are not assigned to this course offering.", 403);
@@ -58,18 +58,15 @@ export async function GET(req: NextRequest, ctx: Ctx) {
   const tas = tasRes.data;
 
   return NextResponse.json({
-    instructors: (instructors ?? []).map((row) => {
-      const r = row as unknown as {
-        id: string;
-        role_in_offering: string;
-        users: { id: string; email: string; full_name: string; role: string };
-      };
-      return { id: r.id, roleInOffering: r.role_in_offering, user: r.users };
-    }),
-    tas: (tas ?? []).map((row) => {
-      const r = row as unknown as { id: string; users: { id: string; email: string; full_name: string; role: string } };
-      return { id: r.id, user: r.users };
-    }),
+    instructors: (instructors ?? []).map((r) => ({
+      id: r.id,
+      roleInOffering: r.role_in_offering,
+      user: r.users,
+    })),
+    tas: (tas ?? []).map((r) => ({
+      id: r.id,
+      user: r.users,
+    })),
   }, { headers: { "Cache-Control": "no-store, private" } });
 }
 

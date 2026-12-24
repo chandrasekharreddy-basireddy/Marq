@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { getSupabaseAdmin, isDemoMode } from "@/lib/db/supabase";
+import { reportServerError } from "@/lib/observability/sentry";
 
 export const dynamic = "force-dynamic";
 
@@ -9,9 +10,15 @@ export async function GET() {
   try {
     if (process.env.SUPABASE_URL && process.env.SUPABASE_SERVICE_ROLE_KEY) {
       const { error } = await getSupabaseAdmin().from("schools").select("code", { count: "exact", head: true });
-      db = error ? "unreachable" : "ok";
+      if (error) {
+        reportServerError(error, { area: "health", operation: "db_probe" });
+        db = "unreachable";
+      } else {
+        db = "ok";
+      }
     }
-  } catch {
+  } catch (err) {
+    reportServerError(err, { area: "health", operation: "db_probe_throw" });
     db = "unreachable";
   }
 

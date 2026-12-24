@@ -88,10 +88,7 @@ export async function POST(req: NextRequest) {
   if (!markRow) {
     return NextResponse.json({ error: "Published mark record not found." }, { status: 404 });
   }
-  const markAssessment = markRow.assessments as unknown as {
-    recheck_closes_at: string | null;
-    course_offerings: { semester: string };
-  };
+  const markAssessment = markRow.assessments;
   const semName = markAssessment.course_offerings.semester;
   const { data: semRow, error: semErr } = await supabase
     .from("semesters")

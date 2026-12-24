@@ -14,6 +14,8 @@ import {
 } from "@/lib/academics/offeringData";
 import { computeCourseResult, isTermFinal, summariseLockedTerm } from "@/lib/academics/results";
 import { fetchAllRows } from "@/lib/db/paged";
+import type { TablesUpdate } from "@/lib/db/database.types";
+import { reportServerError } from "@/lib/observability/sentry";
 
 export const maxDuration = 60;
 
@@ -99,13 +101,7 @@ export async function POST(req: NextRequest) {
   if (readErr) return NextResponse.json({ error: "Could not load assessment." }, { status: 500 });
   if (!assessment) return NextResponse.json({ error: "Assessment not found." }, { status: 404 });
 
-  const offering = assessment.course_offerings as unknown as {
-    id: string;
-    faculty_user_id: string | null;
-    semester: string;
-    section_label: string;
-    courses: { code: string; title: string; school_code: string };
-  };
+  const offering = assessment.course_offerings;
 
   if (!["faculty", "ta", "dean", "admin", "exam_cell"].includes(user.role)) {
     return NextResponse.json({ error: "You cannot change marks for this offering." }, { status: 403 });
@@ -160,7 +156,7 @@ export async function POST(req: NextRequest) {
   }
 
   const now = new Date().toISOString();
-  const patch: Record<string, unknown> = {
+  const patch: TablesUpdate<"assessments"> = {
     workflow_state: parsed.data.action,
     moderation_note: parsed.data.note ?? null,
   };
@@ -248,7 +244,12 @@ async function invalidateOfferingSnapshot(offeringId: string, semester: string) 
         .eq("semester", semester);
     }
   } catch (err) {
-    console.error("Failed to invalidate offering snapshot", offeringId, err);
+    reportServerError(err, {
+      area: "publish",
+      operation: "invalidateOfferingSnapshot",
+      offeringId,
+      extra: { semester },
+    });
   }
 }
 
@@ -285,7 +286,12 @@ async function snapshotResults(offeringId: string, semester: string, actorId: st
         .from("course_results")
         .upsert(rows, { onConflict: "student_id,offering_id" });
       if (crErr) {
-        console.error("course_results upsert failed", offeringId, crErr.message);
+        reportServerError(crErr, {
+          area: "publish",
+          operation: "snapshotResults_course_results_upsert",
+          offeringId,
+          extra: { semester, rowCount: rows.length },
+        });
         return;
       }
 
@@ -369,12 +375,22 @@ async function snapshotResults(offeringId: string, semester: string, actorId: st
         .from("semester_results")
         .upsert(semRows, { onConflict: "student_id,semester" });
       if (srErr) {
-        console.error("semester_results upsert failed", offeringId, srErr.message);
+        reportServerError(srErr, {
+          area: "publish",
+          operation: "snapshotResults_semester_results_upsert",
+          offeringId,
+          extra: { semester, rowCount: semRows.length },
+        });
       }
     }
   } catch (err) {
     // A snapshot failure must not undo a legitimate publish, but must be observable.
-    console.error("snapshotResults failed", offeringId, err);
+    reportServerError(err, {
+      area: "publish",
+      operation: "snapshotResults",
+      offeringId,
+      extra: { semester },
+    });
   }
 }
 
@@ -394,9 +410,8 @@ async function notifyStudents(
   assessmentTitle: string
 ) {
   const supabase = getSupabaseAdmin();
-  let data: Array<{ students: { user_id: string | null; full_name: string; email: string | null } }>;
-  try {
-    const raw = await fetchAllRows<Record<string, unknown>>((from, to) =>
+  const fetchRecipients = () =>
+    fetchAllRows((from, to) =>
       supabase
         .from("enrollments")
         .select("id, students!inner(user_id, full_name, email)")
@@ -404,9 +419,16 @@ async function notifyStudents(
         .order("id")
         .range(from, to)
     );
-    data = raw as unknown as typeof data;
+  let data: Awaited<ReturnType<typeof fetchRecipients>>;
+  try {
+    data = await fetchRecipients();
   } catch (err) {
-    console.error("notifyStudents enrolment load failed", offering.id, assessmentId, err);
+    reportServerError(err, {
+      area: "publish",
+      operation: "notifyStudents_enrolment_load",
+      offeringId: offering.id,
+      assessmentId,
+    });
     return;
   }
 
@@ -442,7 +464,13 @@ async function notifyStudents(
   if (rows.length > 0) {
     const { error: qErr } = await supabase.from("email_queue").insert(rows);
     if (qErr) {
-      console.error("email_queue insert failed", offering.id, qErr.message);
+      reportServerError(qErr, {
+        area: "publish",
+        operation: "notifyStudents_email_queue_insert",
+        offeringId: offering.id,
+        assessmentId,
+        extra: { rowCount: rows.length },
+      });
     } else {
       // Drain after sending the HTTP response so the serverless worker stays
       // alive for the kick without blocking the instructor's publish request.
@@ -451,11 +479,25 @@ async function notifyStudents(
         const secret = process.env.CRON_SECRET;
         after(async () => {
           try {
-            await fetch(`${configuredUrl}/api/cron/drain-email`, {
+            const res = await fetch(`${configuredUrl}/api/cron/drain-email`, {
               headers: { authorization: `Bearer ${secret}` },
             });
-          } catch {
-            // Best-effort: the scheduled cron picks up queued rows.
+            if (!res.ok) {
+              reportServerError(new Error(`drain-email returned HTTP ${res.status}`), {
+                area: "publish",
+                operation: "notifyStudents_cron_kick_status",
+                offeringId: offering.id,
+                assessmentId,
+                extra: { status: res.status },
+              });
+            }
+          } catch (kickErr) {
+            reportServerError(kickErr, {
+              area: "publish",
+              operation: "notifyStudents_cron_kick",
+              offeringId: offering.id,
+              assessmentId,
+            });
           }
         });
       }

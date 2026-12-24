@@ -103,8 +103,30 @@ export function MarqApp() {
 
   if (loading) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-canvas text-sm text-ink-muted">
-        Loading SaiU Marks Portal...
+      <div className="min-h-screen bg-canvas lg:grid lg:grid-cols-[248px_1fr]">
+        <div className="hidden bg-navy-deep p-5 lg:block">
+          <div className="flex items-center gap-3 pb-5 border-b border-white/10">
+            <div className="h-9 w-9 animate-pulse rounded-md bg-white/15" />
+            <div className="space-y-1.5">
+              <div className="h-4 w-24 animate-pulse rounded bg-white/15" />
+              <div className="h-2.5 w-16 animate-pulse rounded bg-white/10" />
+            </div>
+          </div>
+          <div className="mt-6 space-y-2">
+            <div className="h-9 w-full animate-pulse rounded-lg bg-white/10" />
+            <div className="h-9 w-4/5 animate-pulse rounded-lg bg-white/5" />
+          </div>
+        </div>
+        <div className="p-6 space-y-4">
+          <div className="h-10 w-56 animate-pulse rounded-lg bg-line/70" />
+          <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+            <div className="editorial-card h-24 animate-pulse" />
+            <div className="editorial-card h-24 animate-pulse" />
+            <div className="editorial-card h-24 animate-pulse" />
+            <div className="editorial-card h-24 animate-pulse" />
+          </div>
+          <div className="editorial-card h-56 animate-pulse" />
+        </div>
       </div>
     );
   }
@@ -141,51 +163,66 @@ export function MarqApp() {
       ? "Exam cell"
       : "Administration";
 
+  const isOversightRole =
+    activeUser.role === "admin" ||
+    activeUser.role === "dean" ||
+    activeUser.role === "exam_cell";
+
   return (
-    <div className="min-h-screen bg-canvas text-ink lg:grid lg:grid-cols-[240px_1fr]">
-      {/* Desktop Fixed 240px Deep Navy (#0A1930) Sidebar */}
-      <aside className="no-print hidden flex-col justify-between bg-navy-deep text-white lg:flex lg:min-h-screen lg:sticky lg:top-0 lg:h-screen">
+    <div className="min-h-screen bg-canvas text-ink lg:grid lg:grid-cols-[248px_1fr]">
+      {/* Desktop Fixed 248px Deep Navy Sidebar */}
+      <aside className="no-print hidden flex-col justify-between bg-navy-deep text-white lg:flex lg:sticky lg:top-0 lg:h-screen">
         <div>
           <div className="flex items-center gap-3 border-b border-white/10 px-5 py-5">
             <img
               src="/saiu-emblem.png"
               alt="Sai University"
-              className="h-9 w-9 rounded-md bg-surface p-1 object-contain"
+              className="h-9 w-9 rounded-md bg-white p-1 object-contain shadow-sm"
             />
             <div className="leading-tight">
               <p className="font-serif text-lg font-semibold tracking-tight text-white">SaiU Marks</p>
-              <p className="font-mono text-[10px] uppercase tracking-wider text-slate-300">Marq Portal</p>
+              <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-slate-300">Marq Portal</p>
             </div>
           </div>
 
           <div className="px-3 py-5">
-            <p className="px-3 text-[10px] font-semibold uppercase tracking-widest text-slate-400">
+            <p className="px-3 text-[10px] font-semibold uppercase tracking-[0.16em] text-slate-400">
               {roleLabel} Workspace
             </p>
-            <nav className="mt-2 space-y-1 text-sm">
-              <div className="flex items-center gap-2.5 rounded-lg bg-academic px-3 py-2.5 font-medium text-white">
+            <nav aria-label="Workspace sections" className="mt-2.5 space-y-1 text-sm">
+              <a
+                href="#main-content"
+                className="flex items-center gap-2.5 rounded-lg bg-academic px-3 py-2.5 font-medium text-white shadow-sm transition hover:brightness-110"
+              >
                 <LayoutDashboard className="h-4 w-4" />
                 <span>Dashboard</span>
-              </div>
+              </a>
               {activeUser.role === "student" && (
-                <>
-                  <div className="flex items-center gap-2.5 rounded-lg px-3 py-2 text-slate-300">
-                    <BookOpen className="h-4 w-4" />
-                    <span>Results &amp; GPA /100</span>
-                  </div>
-                </>
+                <a
+                  href="#published-marks"
+                  className="flex items-center gap-2.5 rounded-lg px-3 py-2 text-slate-300 transition hover:bg-white/10 hover:text-white"
+                >
+                  <BookOpen className="h-4 w-4" />
+                  <span>Results &amp; GPA /100</span>
+                </a>
               )}
-              {(activeUser.role === "faculty" || activeUser.role === "ta") && (
-                <div className="flex items-center gap-2.5 rounded-lg px-3 py-2 text-slate-300">
+              {(activeUser.role === "faculty" || activeUser.role === "ta" || isOversightRole) && (
+                <a
+                  href="#marks-upload"
+                  className="flex items-center gap-2.5 rounded-lg px-3 py-2 text-slate-300 transition hover:bg-white/10 hover:text-white"
+                >
                   <FileSpreadsheet className="h-4 w-4" />
                   <span>Marks &amp; Bulk Upload</span>
-                </div>
+                </a>
               )}
-              {activeUser.role === "admin" && (
-                <div className="flex items-center gap-2.5 rounded-lg px-3 py-2 text-slate-300">
+              {isOversightRole && (
+                <a
+                  href="#admin-console"
+                  className="flex items-center gap-2.5 rounded-lg px-3 py-2 text-slate-300 transition hover:bg-white/10 hover:text-white"
+                >
                   <Users className="h-4 w-4" />
                   <span>Registrar &amp; Audit</span>
-                </div>
+                </a>
               )}
             </nav>
 
@@ -215,25 +252,30 @@ export function MarqApp() {
         </div>
 
         <div className="border-t border-white/10 p-4">
-          <div className="text-xs">
-            <p className="truncate font-semibold text-white">{activeUser.fullName}</p>
-            <p className="truncate font-mono text-[11px] text-slate-400">{activeUser.email}</p>
+          <div className="flex items-center gap-2.5">
+            <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-white/15 font-sans text-xs font-bold uppercase text-white">
+              {activeUser.fullName.slice(0, 2)}
+            </span>
+            <div className="min-w-0 text-xs">
+              <p className="truncate font-semibold text-white">{activeUser.fullName}</p>
+              <p className="truncate font-mono text-[10.5px] text-slate-400">{activeUser.email}</p>
+            </div>
           </div>
-          <p className="mt-2 font-mono text-[9.5px] uppercase tracking-[0.14em] text-slate-500">
-            v7 · {process.env.NEXT_PUBLIC_BUILD_STAMP ?? "local"}
+          <p className="mt-2.5 font-mono text-[9.5px] uppercase tracking-[0.14em] text-slate-500">
+            Marq · {process.env.NEXT_PUBLIC_BUILD_STAMP ?? "local"}
           </p>
           {!demoMode && (
             <div className="mt-3 flex gap-2">
               <button
                 onClick={() => handleLogout(false)}
-                className="flex flex-1 items-center justify-center gap-1.5 rounded-md bg-white/10 px-2.5 py-1.5 text-xs font-medium text-white hover:bg-white/20"
+                className="flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-white/10 px-2.5 py-1.5 text-xs font-medium text-white transition hover:bg-white/20"
               >
                 <LogOut className="h-3.5 w-3.5" /> Sign Out
               </button>
               <button
                 onClick={() => handleLogout(true)}
                 title="Revoke all sessions"
-                className="rounded-md border border-danger/50 px-2 py-1.5 text-xs font-medium text-red-200 hover:bg-danger/20"
+                className="rounded-lg border border-danger/50 px-2.5 py-1.5 text-xs font-medium text-red-200 transition hover:bg-danger/20"
               >
                 All
               </button>
@@ -244,30 +286,34 @@ export function MarqApp() {
 
       {/* Right Workspace Column */}
       <div className="flex min-w-0 flex-col">
-        {/* Mobile Deep Navy Top Bar (Image 14) + Desktop White 64px Top Bar (Image 02-13) */}
-        <header className="no-print sticky top-0 z-30 border-b border-line bg-navy-deep text-white lg:bg-surface lg:text-ink">
+        <header className="no-print sticky top-0 z-30 border-b border-line bg-navy-deep text-white lg:bg-surface/95 lg:text-ink lg:backdrop-blur-sm">
           <div className="flex h-16 items-center justify-between gap-3 px-4 sm:px-6">
             <div className="flex items-center gap-2.5 lg:hidden">
               <img
                 src="/saiu-emblem.png"
                 alt="SaiU"
-                className="h-7 w-7 rounded bg-surface p-0.5 object-contain"
+                className="h-7 w-7 rounded bg-white p-0.5 object-contain"
               />
-              <span className="font-serif text-lg font-semibold">SaiU Marks Portal</span>
+              <span className="font-serif text-lg font-semibold">SaiU Marks</span>
             </div>
 
             <div className="hidden items-center gap-2 text-sm lg:flex">
               <span className="text-ink-muted">{roleLabel}</span>
               <span className="text-line">/</span>
               <span className="font-semibold text-ink">Dashboard</span>
+              {activeUser.schoolCode && (
+                <span className="ml-2 rounded-md border border-line bg-paper px-2 py-0.5 font-mono text-[10.5px] font-medium text-ink-muted">
+                  {activeUser.schoolCode}
+                </span>
+              )}
             </div>
 
-            <div className="flex items-center gap-2.5">
+            <div className="flex items-center gap-2">
               <select
                 aria-label="Academic Year"
                 value={academicYear}
                 onChange={(e) => setAcademicYear(e.target.value)}
-                className="hidden rounded-lg border border-line bg-canvas px-2.5 py-1.5 font-mono text-xs font-medium text-ink sm:block"
+                className="hidden rounded-lg border border-line bg-paper px-2.5 py-1.5 font-mono text-xs font-medium text-ink sm:block"
               >
                 <option value="2026-27">AY 2026-27</option>
                 <option value="2025-26">AY 2025-26</option>
@@ -290,16 +336,14 @@ export function MarqApp() {
               {!demoMode && (
                 <button
                   onClick={() => handleLogout(false)}
-                  className="rounded-lg border border-white/20 px-2.5 py-1.5 text-xs font-medium text-white lg:hidden"
+                  className="rounded-lg border border-white/20 px-2.5 py-1.5 text-xs font-medium text-white transition hover:bg-white/10 lg:hidden"
                 >
                   Sign Out
                 </button>
               )}
 
-              <ThemeToggle className="hidden lg:inline-flex" />
-              <span className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-line text-ink-muted">
-                <NotificationBell demoMode={demoMode} />
-              </span>
+              <ThemeToggle className="border-white/20 bg-white/10 text-white hover:border-white/40 lg:border-line lg:bg-surface lg:text-ink-muted lg:hover:border-ink/30 lg:hover:text-ink" />
+              <NotificationBell demoMode={demoMode} />
             </div>
           </div>
         </header>
@@ -312,7 +356,7 @@ export function MarqApp() {
           Skip to main content
         </a>
 
-        <main id="main-content" tabIndex={-1} className="mx-auto w-full max-w-6xl flex-1 px-4 py-6 sm:px-6">
+        <main id="main-content" tabIndex={-1} className="mx-auto w-full max-w-6xl flex-1 px-4 py-6 sm:px-6 lg:py-8">
           {activeUser.role === "student" && (
             <StudentPortal demoMode={demoMode} userId={activeUser.id} />
           )}
@@ -323,8 +367,6 @@ export function MarqApp() {
               role={activeUser.role}
             />
           )}
-          {/* Oversight roles get the marks review queue as well: approval and
-              publication live there, not in the administration console. */}
           {(activeUser.role === "admin" ||
             activeUser.role === "dean" ||
             activeUser.role === "exam_cell") && (
@@ -333,7 +375,7 @@ export function MarqApp() {
                 demoMode={demoMode}
                 role={activeUser.role}
               />
-              <div className="mt-10 border-t border-line pt-8">
+              <div id="admin-console" className="mt-10 border-t border-line pt-8">
                 <AdminPortal demoMode={demoMode} />
               </div>
             </>
@@ -343,10 +385,10 @@ export function MarqApp() {
         <footer className="no-print hidden border-t border-line bg-surface px-6 py-4 text-xs text-ink-muted lg:block">
           <div className="mx-auto flex max-w-6xl items-center justify-between">
             <span className="inline-flex items-center gap-1.5">
-              <Shield className="h-3.5 w-3.5 text-navy" />
+              <Shield className="h-3.5 w-3.5 text-academic" />
               SaiU College Marks Portal (Marq) · Sai University, Paiyanur, OMR, Chennai
             </span>
-            <span className="font-mono text-[11px]">Next.js · Supabase RLS · Brevo Auth · PWA</span>
+            <span className="font-mono text-[11px]">Next.js · Supabase · Brevo · Sentry</span>
           </div>
         </footer>
       </div>

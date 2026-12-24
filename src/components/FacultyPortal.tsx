@@ -324,39 +324,57 @@ export function FacultyPortal({ demoMode, isTa = false, role = "faculty" }: Facu
             No offerings are assigned to you yet. An administrator creates the offering and attaches you to it.
           </div>
         )}
-        {offerings.map((off) => (
-          <button
-            key={off.id}
-            onClick={() => setSelectedOffering(off.id)}
-            className={`editorial-card p-4 text-left transition ${
-              selectedOffering === off.id ? "border-ink ring-1 ring-ink" : "hover:border-ink/40"
-            }`}
-          >
-            <div className="flex items-center justify-between font-mono text-[11px]">
-              <span className="font-semibold text-crimson">{off.courseCode}</span>
-              <span className="rounded bg-paper px-1.5 py-0.5 text-ink-muted">{off.sectionLabel}</span>
-            </div>
-            <p className="mt-1.5 text-sm font-semibold text-ink">{off.title}</p>
-            <p className="mt-2 text-xs text-ink-muted">
-              {off.enrolledCount} students · {off.publishedCount} published · {off.draftCount} draft
-            </p>
-          </button>
-        ))}
+        {offerings.map((off) => {
+          const totalItems = off.publishedCount + off.draftCount;
+          const pubPct = totalItems > 0 ? Math.round((off.publishedCount / totalItems) * 100) : 0;
+          const active = selectedOffering === off.id;
+          return (
+            <button
+              key={off.id}
+              onClick={() => setSelectedOffering(off.id)}
+              className={`editorial-card editorial-card-interactive p-4 text-left ${
+                active ? "border-academic ring-2 ring-academic/25" : ""
+              }`}
+            >
+              <div className="flex items-center justify-between font-mono text-[11px]">
+                <span className="font-semibold text-academic">{off.courseCode}</span>
+                <span className="rounded-md border border-line bg-paper px-1.5 py-0.5 text-ink-muted">
+                  {off.sectionLabel}
+                </span>
+              </div>
+              <p className="mt-2 line-clamp-2 text-sm font-semibold leading-snug text-ink">{off.title}</p>
+              <div className="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-paper">
+                <div
+                  className="h-full rounded-full bg-sage transition-all"
+                  style={{ width: `${pubPct}%` }}
+                />
+              </div>
+              <p className="mt-2 font-mono text-[11px] tabular-nums text-ink-muted">
+                {off.enrolledCount} students · {off.publishedCount} pub · {off.draftCount} draft
+              </p>
+            </button>
+          );
+        })}
       </div>
 
       {/* 5-Tier Upload Studio + Cumulative Diff Preview */}
-      <div className="editorial-card p-6">
-        <p className="font-mono text-[11px] uppercase tracking-widest text-crimson">
+      <div id="marks-upload" className="editorial-card scroll-mt-20 p-6">
+        <p className="font-mono text-[11px] uppercase tracking-[0.14em] text-academic">
           5-Tier Ingestion Engine · Cumulative Diff Preview
         </p>
-        <h2 className="mt-1 font-serif text-2xl font-semibold text-ink">
+        <h2 className="mt-1 font-serif text-2xl font-semibold tracking-tight text-ink">
           Upload Excel / CSV Marksheet
         </h2>
 
-        <label className="mt-4 flex cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed border-line bg-paper px-6 py-7 text-center transition hover:border-ink/50">
-          <UploadCloud className="h-7 w-7 text-ink-muted" />
-          <span className="mt-2 text-sm font-medium text-ink">
-            {uploading ? "Parsing workbook..." : "Drop an .xlsx, .xls, or .csv marksheet here"}
+        <label className="group mt-4 flex cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed border-line bg-paper px-6 py-8 text-center transition hover:border-academic/60 hover:bg-academic-soft/40">
+          <span className="inline-flex h-11 w-11 items-center justify-center rounded-xl border border-line bg-surface text-ink-muted shadow-sm transition group-hover:text-academic">
+            <UploadCloud className="h-5 w-5" />
+          </span>
+          <span className="mt-3 text-sm font-semibold text-ink">
+            {uploading ? "Parsing workbook…" : "Drop an .xlsx, .xls, or .csv marksheet here"}
+          </span>
+          <span className="mt-1 text-xs text-ink-muted">
+            Click to browse or drag and drop (max 5 MB)
           </span>
           <input
             type="file"

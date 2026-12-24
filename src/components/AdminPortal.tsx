@@ -149,25 +149,36 @@ export function AdminPortal({ demoMode }: AdminPortalProps) {
 
       <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
         <div className="editorial-card p-4">
-          <p className="text-[11px] uppercase tracking-wider text-ink-muted">Verified Users</p>
-          <p className="mt-1 font-serif text-3xl font-semibold tabular-nums">{liveStats ? liveStats.totalUsers : "—"}</p>
+          <p className="text-[11px] font-medium uppercase tracking-wider text-ink-muted">Verified Users</p>
+          <p className="mt-1.5 font-serif text-3xl font-semibold tabular-nums">{liveStats ? liveStats.totalUsers : "—"}</p>
         </div>
         <div className="editorial-card p-4">
-          <p className="text-[11px] uppercase tracking-wider text-ink-muted">Students (8 Schools)</p>
-          <p className="mt-1 font-serif text-3xl font-semibold tabular-nums">{liveStats ? liveStats.totalStudents : "—"}</p>
+          <p className="text-[11px] font-medium uppercase tracking-wider text-ink-muted">Students (8 Schools)</p>
+          <p className="mt-1.5 font-serif text-3xl font-semibold tabular-nums">{liveStats ? liveStats.totalStudents : "—"}</p>
         </div>
         <div className="editorial-card p-4">
-          <p className="text-[11px] uppercase tracking-wider text-ink-muted">At-Risk Flagged</p>
-          <p className="mt-1 font-serif text-3xl font-semibold tabular-nums text-crimson">{atRisk.length}</p>
+          <p className="text-[11px] font-medium uppercase tracking-wider text-ink-muted">At-Risk Flagged</p>
+          <p className={`mt-1.5 font-serif text-3xl font-semibold tabular-nums ${atRisk.length > 0 ? "text-crimson" : "text-sage"}`}>
+            {atRisk.length}
+          </p>
         </div>
         <div className="editorial-card p-4">
-          <div className="flex items-center justify-between text-[11px] uppercase tracking-wider text-ink-muted">
+          <div className="flex items-center justify-between text-[11px] font-medium uppercase tracking-wider text-ink-muted">
             <span>Brevo Quota Today</span>
             <Mail className="h-3.5 w-3.5 text-gold" />
           </div>
-          <p className="mt-1 font-serif text-3xl font-semibold tabular-nums">
-            {liveStats ? liveStats.brevoSentToday : "—"} <span className="font-sans text-sm font-normal text-ink-muted">/ 280 cap</span>
+          <p className="mt-1.5 font-serif text-3xl font-semibold tabular-nums">
+            {liveStats ? liveStats.brevoSentToday : "—"}{" "}
+            <span className="font-sans text-xs font-normal text-ink-muted">/ 280 cap</span>
           </p>
+          <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-paper">
+            <div
+              className={`h-full rounded-full transition-all ${
+                (liveStats?.brevoSentToday ?? 0) >= 224 ? "bg-crimson" : "bg-gold"
+              }`}
+              style={{ width: `${Math.min(100, Math.round(((liveStats?.brevoSentToday ?? 0) / 280) * 100))}%` }}
+            />
+          </div>
         </div>
       </div>
 
@@ -178,23 +189,27 @@ export function AdminPortal({ demoMode }: AdminPortalProps) {
       {/* V2 Feature: Semester Freeze & Archive + 3-Stage ID Promotion Importer */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
         <div className="editorial-card p-6">
-          <h2 className="font-serif text-xl font-semibold">Semester Freeze &amp; Archive</h2>
+          <h2 className="font-serif text-xl font-semibold tracking-tight">Semester Freeze &amp; Archive</h2>
           <p className="mt-1 text-xs text-ink-muted">
             Frozen semesters become strictly read-only across all faculty uploads, quick-edits, and publish endpoints.
           </p>
           <div className="mt-4 divide-y divide-line">
             {semesters.map((s) => (
-              <div key={s.name} className="flex items-center justify-between py-3 text-sm">
-                <div className="flex items-center gap-2">
+              <div key={s.name} className="flex flex-wrap items-center justify-between gap-2 py-3 text-sm">
+                <div className="flex items-center gap-2.5">
                   {s.isLocked ? <Lock className="h-4 w-4 text-crimson" /> : <Unlock className="h-4 w-4 text-sage" />}
-                  <span className="font-medium">{s.name}</span>
-                  <span className="font-mono text-[11px] text-ink-muted">
-                    {s.isLocked ? "Frozen (Read-Only)" : "Active"}
+                  <span className="font-medium text-ink">{s.name}</span>
+                  <span
+                    className={`rounded-full px-2 py-0.5 font-mono text-[10.5px] font-semibold ${
+                      s.isLocked ? "bg-crimson/10 text-crimson" : "bg-sage/10 text-sage"
+                    }`}
+                  >
+                    {s.isLocked ? "Frozen" : "Active"}
                   </span>
                 </div>
                 <button
                   onClick={() => toggleSemester(s.name, !s.isLocked)}
-                  className="rounded-md border border-line px-3 py-1 text-xs font-semibold hover:bg-cream"
+                  className="rounded-lg border border-line bg-paper px-3 py-1.5 text-xs font-semibold text-ink transition hover:border-ink/30 hover:bg-cream"
                 >
                   {s.isLocked ? "Unlock" : "Freeze Semester"}
                 </button>

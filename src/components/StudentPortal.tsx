@@ -393,17 +393,20 @@ export function StudentPortal({ demoMode, userId }: StudentPortalProps) {
 
   return (
     <div className="space-y-4 pb-20 md:pb-8">
-      {/* Desktop Tabs */}
-      <div className="no-print hidden gap-2 md:flex">
+      {/* Desktop Underline Tabs */}
+      <div
+        role="tablist"
+        aria-label="Student workspace sections"
+        className="no-print hidden gap-1 border-b border-line md:flex"
+      >
         {TABS.map((t) => (
           <button
             key={t.id}
+            type="button"
+            role="tab"
+            aria-selected={activeTab === t.id}
             onClick={() => setActiveTab(t.id)}
-            className={`rounded-xl border px-4 py-2 text-sm font-semibold transition ${
-              activeTab === t.id
-                ? "border-ink bg-ink text-paper"
-                : "border-line bg-surface text-ink-muted hover:bg-cream hover:text-ink"
-            }`}
+            className="marq-tab"
           >
             {t.label}
           </button>
@@ -475,79 +478,83 @@ export function StudentPortal({ demoMode, userId }: StudentPortalProps) {
             </div>
           )}
           <ResultsPanel demoMode={demoMode} />
-          <div className="rounded-xl bg-navy-deep p-5 text-white shadow-sm">
-            <p className="font-mono text-[10.5px] font-semibold uppercase tracking-[0.15em] text-white/60">
-              3-Stage Identity · Batch 2029
-            </p>
-            <h2 className="mt-1 font-serif text-2xl font-semibold text-white">
-              {studentProfile?.fullName ?? "Your account"}
-            </h2>
-            <div className="mt-2 flex flex-wrap gap-2 font-mono text-xs">
-              <span className="rounded-md bg-academic px-2.5 py-1 text-white">
-                PRN {studentProfile?.prn ?? "not on file"}
-              </span>
-              <span className="rounded-md bg-white/10 px-2.5 py-1 text-slate-200">
-                {studentProfile
-                  ? `${studentProfile.theorySection} · ${studentProfile.labSection} · ${studentProfile.etaGroup}`
-                  : "Sections appear once your record is linked"}
-              </span>
-            </div>
-            <div className="no-print mt-3 flex flex-wrap gap-2">
-              <button
-                onClick={handleEnablePush}
-                className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-line bg-paper px-3 text-xs font-semibold text-ink hover:bg-cream"
-              >
-                <Bell className="h-3.5 w-3.5 text-gold" />
-                {pushState === "enabled" ? "Push: ON" : "Push Alerts"}
-              </button>
-              <button
-                onClick={handleSignTranscript}
-                className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-line bg-paper px-3 text-xs font-semibold text-ink hover:bg-cream"
-              >
-                <ShieldCheck className="h-3.5 w-3.5 text-sage" /> Verify Link
-              </button>
-              <button
-                onClick={() => window.print()}
-                className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-line bg-paper px-3 text-xs font-semibold text-ink hover:bg-cream"
-              >
-                <Printer className="h-3.5 w-3.5" /> Print PDF
-              </button>
+          <div className="marq-masthead rounded-xl p-5 text-white sm:p-6">
+            <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+              <div>
+                <p className="font-mono text-[10.5px] font-semibold uppercase tracking-[0.16em] text-white/65">
+                  3-Stage Identity · Batch 2029
+                </p>
+                <h2 className="mt-1 font-serif text-2xl font-semibold tracking-tight text-white sm:text-[28px]">
+                  {studentProfile?.fullName ?? "Your account"}
+                </h2>
+                <div className="mt-3 flex flex-wrap gap-2 font-mono text-xs">
+                  <span className="rounded-md bg-academic px-2.5 py-1 font-semibold text-white shadow-sm">
+                    PRN {studentProfile?.prn ?? "not on file"}
+                  </span>
+                  <span className="rounded-md border border-white/15 bg-white/10 px-2.5 py-1 text-slate-100">
+                    {studentProfile
+                      ? `${studentProfile.theorySection} · ${studentProfile.labSection} · ${studentProfile.etaGroup}`
+                      : "Sections appear once your record is linked"}
+                  </span>
+                </div>
+              </div>
+              <div className="no-print flex flex-wrap gap-2">
+                <button
+                  onClick={handleEnablePush}
+                  className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-white/20 bg-white/10 px-3 text-xs font-semibold text-white transition hover:bg-white/20"
+                >
+                  <Bell className="h-3.5 w-3.5 text-amber-300" />
+                  {pushState === "enabled" ? "Push: ON" : "Push Alerts"}
+                </button>
+                <button
+                  onClick={handleSignTranscript}
+                  className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-white/20 bg-white/10 px-3 text-xs font-semibold text-white transition hover:bg-white/20"
+                >
+                  <ShieldCheck className="h-3.5 w-3.5 text-emerald-300" /> Verify Link
+                </button>
+                <button
+                  onClick={() => window.print()}
+                  className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg bg-white px-3 text-xs font-semibold text-navy-deep transition hover:bg-white/90"
+                >
+                  <Printer className="h-3.5 w-3.5" /> Print PDF
+                </button>
+              </div>
             </div>
           </div>
 
           {verifyUrl && (
             <div className="editorial-card border-sage/40 bg-sage/5 p-4 text-xs">
               <p className="font-semibold text-ink">Signed HMAC-SHA256 Verification Link</p>
-              <a href={verifyUrl} target="_blank" rel="noreferrer" className="mt-1 inline-block break-all font-mono text-crimson underline">
+              <a href={verifyUrl} target="_blank" rel="noreferrer" className="mt-1 inline-block break-all font-mono text-academic underline">
                 {verifyUrl}
               </a>
             </div>
           )}
 
           {/* KPI Grid */}
-          <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4 sm:gap-3.5">
-            <div className="editorial-card p-3.5">
-              <p className="text-[10.5px] uppercase tracking-wider text-ink-muted">Published</p>
-              <p className="mt-1 font-serif text-3xl font-bold tabular-nums">{marks.length}</p>
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 sm:gap-4">
+            <div className="editorial-card p-4">
+              <p className="text-[11px] font-medium uppercase tracking-wider text-ink-muted">Published</p>
+              <p className="mt-1.5 font-serif text-3xl font-bold tabular-nums">{marks.length}</p>
             </div>
-            <div className="editorial-card p-3.5">
-              <p className="text-[10.5px] uppercase tracking-wider text-ink-muted">Weighted Avg</p>
-              <p className="mt-1 font-serif text-3xl font-bold tabular-nums text-sage">{avgPct}%</p>
+            <div className="editorial-card p-4">
+              <p className="text-[11px] font-medium uppercase tracking-wider text-ink-muted">Weighted Avg</p>
+              <p className="mt-1.5 font-serif text-3xl font-bold tabular-nums text-sage">{avgPct}%</p>
             </div>
-            <div className="editorial-card p-3.5">
-              <p className="text-[10.5px] uppercase tracking-wider text-ink-muted">CGPA</p>
-              <p className="mt-1 font-serif text-3xl font-bold tabular-nums">{cgpa === null ? "—" : cgpa}</p>
+            <div className="editorial-card p-4">
+              <p className="text-[11px] font-medium uppercase tracking-wider text-ink-muted">CGPA</p>
+              <p className="mt-1.5 font-serif text-3xl font-bold tabular-nums">{cgpa === null ? "—" : cgpa}</p>
             </div>
-            <div className="editorial-card p-3.5">
-              <p className="text-[10.5px] uppercase tracking-wider text-ink-muted">Rechecks</p>
-              <p className="mt-1 font-serif text-3xl font-bold tabular-nums">{rechecks.length}</p>
+            <div className="editorial-card p-4">
+              <p className="text-[11px] font-medium uppercase tracking-wider text-ink-muted">Rechecks</p>
+              <p className="mt-1.5 font-serif text-3xl font-bold tabular-nums">{rechecks.length}</p>
             </div>
           </div>
 
           {/* Mobile-First Stacked Published Marks Cards */}
-          <div className="editorial-card p-4 sm:p-5">
+          <div id="published-marks" className="editorial-card scroll-mt-20 p-4 sm:p-5">
             <div className="flex items-center justify-between">
-              <h3 className="font-serif text-lg font-semibold">Published Marks</h3>
+              <h3 className="font-serif text-lg font-semibold tracking-tight">Published Marks</h3>
               <span className="inline-flex items-center gap-1 rounded-full bg-sage/10 px-2.5 py-0.5 font-mono text-[11px] font-semibold text-sage">
                 <CheckCircle2 className="h-3 w-3" /> Synced
               </span>
@@ -795,22 +802,31 @@ export function StudentPortal({ demoMode, userId }: StudentPortalProps) {
       )}
 
       {/* Mobile Native Bottom Navigation Bar */}
-      <nav className="no-print fixed bottom-0 left-0 right-0 z-40 flex h-16 items-stretch justify-around border-t border-line bg-surface/95 backdrop-blur-md md:hidden">
-        {TABS.map((t) => (
-          <button
-            key={t.id}
-            onClick={() => setActiveTab(t.id)}
-            className={`flex flex-1 flex-col items-center justify-center gap-1 text-[11px] font-semibold ${
-              activeTab === t.id ? "text-ink" : "text-ink-muted"
-            }`}
-          >
-            {t.id === "ledger" && <FileText className="h-4 w-4" />}
-            {t.id === "gpa" && <Calculator className="h-4 w-4" />}
-            {t.id === "whatif" && <ShieldCheck className="h-4 w-4" />}
-            {t.id === "rechecks" && <MessageSquarePlus className="h-4 w-4" />}
-            <span>{t.label}</span>
-          </button>
-        ))}
+      <nav
+        aria-label="Mobile workspace navigation"
+        className="no-print fixed bottom-0 left-0 right-0 z-40 flex h-16 items-stretch justify-around border-t border-line bg-surface/95 backdrop-blur-md md:hidden"
+      >
+        {TABS.map((t) => {
+          const active = activeTab === t.id;
+          return (
+            <button
+              key={t.id}
+              type="button"
+              onClick={() => setActiveTab(t.id)}
+              aria-current={active ? "page" : undefined}
+              className={`relative flex flex-1 flex-col items-center justify-center gap-1 text-[11px] font-semibold transition ${
+                active ? "text-academic" : "text-ink-muted hover:text-ink"
+              }`}
+            >
+              {active && <span className="absolute inset-x-4 top-0 h-[2.5px] rounded-b bg-academic" />}
+              {t.id === "ledger" && <FileText className="h-4 w-4" />}
+              {t.id === "gpa" && <Calculator className="h-4 w-4" />}
+              {t.id === "whatif" && <ShieldCheck className="h-4 w-4" />}
+              {t.id === "rechecks" && <MessageSquarePlus className="h-4 w-4" />}
+              <span>{t.label}</span>
+            </button>
+          );
+        })}
       </nav>
     </div>
   );

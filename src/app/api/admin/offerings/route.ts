@@ -31,29 +31,20 @@ export async function GET(req: NextRequest) {
   }
   const schoolFilter = user.role === "dean" ? user.schoolCode!.trim().toUpperCase() : null;
 
-  let offerings: Array<{
-    id: string;
-    semester: string;
-    section_label: string;
-    section_kind: string;
-    is_cross_school: boolean;
-    faculty_user_id: string | null;
-    courses: { id: string; code: string; title: string; school_code: string; credits: number; course_type: string };
-    faculty: { id: string; email: string; full_name: string } | null;
-  }>;
+  const fetchOfferingSlice = (from: number, to: number) => {
+    let query = supabase
+      .from("course_offerings")
+      .select(
+        "id, semester, section_label, section_kind, is_cross_school, faculty_user_id, created_at, courses!inner(id, code, title, school_code, credits, course_type), faculty:users!faculty_user_id(id, email, full_name)"
+      )
+      .order("semester", { ascending: false })
+      .order("id");
+    if (schoolFilter) query = query.ilike("courses.school_code", schoolFilter);
+    return query.range(from, to);
+  };
+  let offerings: Awaited<ReturnType<typeof fetchAllRows<Awaited<ReturnType<typeof fetchOfferingSlice>>["data"] extends (infer R)[] | null ? R : never>>>;
   try {
-    const raw = await fetchAllRows<Record<string, unknown>>((from, to) => {
-      let query = supabase
-        .from("course_offerings")
-        .select(
-          "id, semester, section_label, section_kind, is_cross_school, faculty_user_id, created_at, courses!inner(id, code, title, school_code, credits, course_type), faculty:users!faculty_user_id(id, email, full_name)"
-        )
-        .order("semester", { ascending: false })
-        .order("id");
-      if (schoolFilter) query = query.ilike("courses.school_code", schoolFilter);
-      return query.range(from, to);
-    });
-    offerings = raw as unknown as typeof offerings;
+    offerings = await fetchAllRows(fetchOfferingSlice);
   } catch {
     return jsonError("Could not load offerings.", 500);
   }

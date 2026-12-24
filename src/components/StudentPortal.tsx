@@ -488,7 +488,7 @@ export function StudentPortal({ demoMode, userId }: StudentPortalProps) {
                   {studentProfile?.fullName ?? "Your account"}
                 </h2>
                 <div className="mt-3 flex flex-wrap gap-2 font-mono text-xs">
-                  <span className="rounded-md bg-academic px-2.5 py-1 font-semibold text-white shadow-sm">
+                  <span className="rounded-md bg-academic px-2.5 py-1 font-semibold text-white shadow-sm dark:text-navy-deep">
                     PRN {studentProfile?.prn ?? "not on file"}
                   </span>
                   <span className="rounded-md border border-white/15 bg-white/10 px-2.5 py-1 text-slate-100">

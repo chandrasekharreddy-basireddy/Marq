@@ -13,6 +13,10 @@ export async function GET() {
         stats: { totalUsers: 412, totalStudents: 386, publishedAssessments: 28, brevoSentToday: 14 },
         staffAllowlist: DEMO_STAFF_ALLOWLIST,
         auditLogs: DEMO_AUDIT_LOGS,
+        semesters: [
+          { name: "Spring 2026", is_locked: false },
+          { name: "Fall 2025", is_locked: true },
+        ],
       },
       { headers: { "Cache-Control": "no-store, private" } }
     );

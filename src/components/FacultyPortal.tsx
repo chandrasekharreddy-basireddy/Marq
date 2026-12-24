@@ -773,7 +773,7 @@ export function FacultyPortal({ demoMode, isTa = false, role = "faculty" }: Facu
                   step="0.5"
                   value={replyScore[t.id] || ""}
                   onChange={(e) => setReplyScore((p) => ({ ...p, [t.id]: e.target.value }))}
-                  placeholder="New score (opt)"
+                  placeholder="New score"
                   className="rounded border border-line bg-surface px-2.5 py-1.5 font-mono sm:col-span-2"
                 />
                 <button

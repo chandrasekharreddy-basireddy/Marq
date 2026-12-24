@@ -192,7 +192,7 @@ export function MarqApp() {
             <nav aria-label="Workspace sections" className="mt-2.5 space-y-1 text-sm">
               <a
                 href="#main-content"
-                className="flex items-center gap-2.5 rounded-lg bg-academic px-3 py-2.5 font-medium text-white shadow-sm transition hover:brightness-110"
+                className="flex items-center gap-2.5 rounded-lg bg-academic px-3 py-2.5 font-medium text-white shadow-sm transition hover:brightness-110 dark:text-navy-deep"
               >
                 <LayoutDashboard className="h-4 w-4" />
                 <span>Dashboard</span>
@@ -238,11 +238,11 @@ export function MarqApp() {
                       onClick={() => setDemoRole(r)}
                       className={`rounded-md px-2 py-1.5 text-xs font-semibold capitalize transition ${
                         demoRole === r
-                          ? "bg-academic text-white"
+                          ? "bg-academic text-white dark:text-navy-deep"
                           : "bg-white/10 text-slate-200 hover:bg-white/20"
                       }`}
                     >
-                      {r}
+                      {r === "ta" ? "TA" : r}
                     </button>
                   ))}
                 </div>
@@ -286,7 +286,7 @@ export function MarqApp() {
 
       {/* Right Workspace Column */}
       <div className="flex min-w-0 flex-col">
-        <header className="no-print sticky top-0 z-30 border-b border-line bg-navy-deep text-white lg:bg-surface/95 lg:text-ink lg:backdrop-blur-sm">
+        <header className="marq-topbar no-print sticky top-0 z-30 border-b border-line bg-navy-deep text-white lg:bg-surface/95 lg:text-ink lg:backdrop-blur-sm">
           <div className="flex h-16 items-center justify-between gap-3 px-4 sm:px-6">
             <div className="flex items-center gap-2.5 lg:hidden">
               <img
@@ -342,7 +342,7 @@ export function MarqApp() {
                 </button>
               )}
 
-              <ThemeToggle className="border-white/20 bg-white/10 text-white hover:border-white/40 lg:border-line lg:bg-surface lg:text-ink-muted lg:hover:border-ink/30 lg:hover:text-ink" />
+              <ThemeToggle />
               <NotificationBell demoMode={demoMode} />
             </div>
           </div>
